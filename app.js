@@ -38,13 +38,22 @@ const store = {
 
 function debounce(fn, ms) {
   let t = 0;
-  const d = (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
-  d.flush = () => { clearTimeout(t); fn(); };
+  const d = (...a) => { clearTimeout(t); t = setTimeout(() => { t = 0; fn(...a); }, ms); };
+  d.flush = () => { clearTimeout(t); t = 0; return fn(); };
+  d.pending = () => t !== 0;
   return d;
 }
 
-// ---------------------------------------------------------------- VFS persistence (IndexedDB)
-const DB_NAME = 'qb64ide', DB_STORE = 'vfs', DB_KEY = 'tree';
+// ---------------------------------------------------------------- VFS persistence
+// The VFS itself always lives in memory (programs use it synchronously). It is loaded from,
+// and every change is saved back to, one of two places chosen on the Files tab:
+//  - 'idb':   this browser's IndexedDB (the whole tree as one record)
+//  - 'local': a folder on the user's computer (File System Access API, Chromium browsers).
+//             Only what changed is written: file data is never changed in place (writeData
+//             makes a new ArrayBuffer), so a file whose buffer is not the one last written
+//             has changed.
+const DB_NAME = 'qb64ide', DB_STORE = 'vfs', DB_KEY = 'tree', DB_FOLDER = 'folder';
+const canUseFolders = typeof window.showDirectoryPicker === 'function';
 let dbPromise = null;
 
 function openDB() {
@@ -59,56 +68,183 @@ function openDB() {
   return dbPromise;
 }
 
-async function dbGet() {
+async function dbGet(key = DB_KEY) {
   const db = await openDB();
   return new Promise((resolve, reject) => {
-    const req = db.transaction(DB_STORE).objectStore(DB_STORE).get(DB_KEY);
+    const req = db.transaction(DB_STORE).objectStore(DB_STORE).get(key);
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
 }
 
-async function dbPut(value) {
+async function dbPut(value, key = DB_KEY) {
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(DB_STORE, 'readwrite');
-    tx.objectStore(DB_STORE).put(value, DB_KEY);
+    tx.objectStore(DB_STORE).put(value, key);
     tx.oncomplete = resolve;
     tx.onerror = () => reject(tx.error);
   });
 }
 
-function serializeVFS() {
+// Every folder and file as { path, dir: true } or { path, data }, parents before children.
+// copy: give copies of the file data rather than the VFS's own buffers.
+function serializeVFS(copy = true) {
   const out = [];
   (function walk(dir) {
     for (const n of vfs.getChildren(dir)) {
       if (n.type === vfs.DIRECTORY) { out.push({ path: vfs.fullPath(n), dir: true }); walk(n); }
-      else out.push({ path: vfs.fullPath(n), data: n.data.slice(0) });
+      else out.push({ path: vfs.fullPath(n), data: copy ? n.data.slice(0) : n.data });
     }
   })(vfs.rootDirectory());
   return out;
 }
 
+let backend = canUseFolders && store.get('fsBackend', 'idb') === 'local' ? 'local' : 'idb';
+let folder = null;            // the FileSystemDirectoryHandle in use, or last used
+// Local folder: what is known to be on disk. path -> 'dir', or for a file { data, size, mtime }:
+// data is the VFS buffer last read or written, size and mtime the file's on disk at that time.
+// A VFS file whose buffer is not that one was changed in the IDE; a file on disk whose size or
+// time differ was changed by another program.
+let diskState = new Map();
 let loadingVFS = false;
+let vfsChanges = 0;           // counts changes made in the IDE or by a program
+
+// Fills the (empty) VFS from a list made by serializeVFS or loadVFS
+function fillVFS(entries) {
+  for (const e of entries) {
+    if (e.dir) ensureDir(e.path);
+    else {
+      const f = vfs.createFile(baseName(e.path), ensureDir(parentPath(e.path)));
+      f.data = e.data instanceof ArrayBuffer ? e.data : new ArrayBuffer(0);
+    }
+  }
+}
+
+// The node at exactly this path (vfs.getNode also matches names in another case)
+function exactNode(p) {
+  let n = vfs.rootDirectory();
+  for (const s of p.split('/').filter(Boolean)) {
+    if (!Object.prototype.hasOwnProperty.call(n, s)) return null;
+    n = n[s];
+    if (!n || (n.type !== vfs.FILE && n.type !== vfs.DIRECTORY)) return null;
+  }
+  return n;
+}
+
+const fileMeta = (file) => ({ size: file.size, mtime: file.lastModified });
+const sameMeta = (a, b) => a.size === b.size && a.mtime === b.mtime;
+const isGone = (e) => e.name === 'NotFoundError' || e.name === 'TypeMismatchError';
+
+// Lists a folder on disk without reading the files: path -> 'dir' | File. Left out (never shown,
+// changed or deleted): names the VFS can't hold ("data", "type", ...), folders starting with a
+// dot (.git), and the .crswap files Chrome writes while saving.
+const FOLDER_LIMIT = { files: 5000, bytes: 256 * 1024 * 1024 };
+async function scanFolder(handle) {
+  const out = new Map();
+  let files = 0, bytes = 0;
+  await (async function walk(dir, path) {
+    for await (const [name, h] of dir.entries()) {
+      const isDir = h.kind === 'directory';
+      if (nameError(name) || (isDir && name.startsWith('.')) || name.endsWith('.crswap')) continue;
+      const p = path + '/' + name;
+      try {
+        if (isDir) { out.set(p, 'dir'); await walk(h, p); continue; }
+        const file = await h.getFile();
+        files++; bytes += file.size;
+        if (files > FOLDER_LIMIT.files || bytes > FOLDER_LIMIT.bytes) {
+          throw new Error(`The folder "${handle.name}" is too big to open here (more than ${FOLDER_LIMIT.files} files or ${fmtSize(FOLDER_LIMIT.bytes)}).`);
+        }
+        out.set(p, file);
+      } catch (e) { if (!isGone(e)) throw e; } // removed while being listed
+    }
+  })(handle, '');
+  return out;
+}
+
+async function folderPermission(handle, ask) {
+  const opts = { mode: 'readwrite' };
+  if ((await handle.queryPermission(opts)) === 'granted') return true;
+  return !!ask && (await handle.requestPermission(opts)) === 'granted';
+}
+
+// Replaces the VFS with the contents of the current backend. Throws if the folder can't be read.
 async function loadVFS() {
-  let entries;
-  try { entries = await dbGet(); } catch (e) { console.warn('VFS storage unavailable', e); return; }
-  if (!Array.isArray(entries)) return;
+  let entries = null;
+  if (backend === 'local') {
+    entries = [];
+    for (const [p, v] of await scanFolder(folder)) {
+      entries.push(v === 'dir' ? { path: p, dir: true } : { path: p, data: await v.arrayBuffer(), file: v });
+    }
+  } else {
+    try { entries = await dbGet(); } catch (e) { console.warn('VFS storage unavailable', e); }
+  }
   loadingVFS = true;
   try {
-    for (const e of entries) {
-      if (e.dir) ensureDir(e.path);
-      else {
-        const f = vfs.createFile(baseName(e.path), ensureDir(parentPath(e.path)));
-        f.data = e.data instanceof ArrayBuffer ? e.data : new ArrayBuffer(0);
-      }
+    vfs.reset();
+    if (Array.isArray(entries)) fillVFS(entries);
+    diskState = new Map();
+    if (backend === 'local') {
+      for (const e of entries) diskState.set(e.path, e.dir ? 'dir' : { data: exactNode(e.path).data, ...fileMeta(e.file) });
     }
   } finally { loadingVFS = false; }
 }
 
-const saveVFS = debounce(() => {
-  dbPut(serializeVFS()).catch((e) => console.warn('Could not save files', e));
-}, 400);
+async function folderHandle(path, create) {
+  let h = folder;
+  for (const s of path.split('/').filter(Boolean)) h = await h.getDirectoryHandle(s, { create });
+  return h;
+}
+// The file on disk now, or null
+async function diskFile(p) {
+  try { return await (await (await folderHandle(parentPath(p), false)).getFileHandle(baseName(p))).getFile(); }
+  catch (e) { if (isGone(e)) return null; throw e; }
+}
+
+// Writes the changes since the last sync to the local folder: removals first (so a rename
+// that only changes the case of a name works on Windows), then new folders and changed files.
+// A file that another program also changed (or created, or deleted) is left alone: the
+// watcher finds it and asks which version to keep.
+async function syncFolder() {
+  const cur = new Map(serializeVFS(false).map((e) => [e.path, e.dir ? 'dir' : e.data]));
+  for (const p of [...diskState.keys()].sort()) {
+    if (!diskState.has(p)) continue; // inside a folder already removed
+    const was = diskState.get(p), now = cur.get(p);
+    if (now !== undefined && (now === 'dir') === (was === 'dir')) continue;
+    if (was !== 'dir') {
+      const f = await diskFile(p);
+      if (f && !sameMeta(fileMeta(f), was)) continue;
+    }
+    try { await (await folderHandle(parentPath(p), false)).removeEntry(baseName(p), { recursive: true }); }
+    catch (e) { if (!isGone(e)) throw e; }
+    for (const q of [...diskState.keys()]) if (q === p || q.startsWith(p + '/')) diskState.delete(q);
+  }
+  for (const [p, v] of cur) {
+    const was = diskState.get(p);
+    if (v === 'dir') {
+      if (was !== 'dir') { await folderHandle(p, true); diskState.set(p, 'dir'); }
+      continue;
+    }
+    if (was && was.data === v) continue;
+    const f = await diskFile(p);
+    if (was ? !f || !sameMeta(fileMeta(f), was) : f) continue;
+    const fh = await (await folderHandle(parentPath(p), true)).getFileHandle(baseName(p), { create: true });
+    const w = await fh.createWritable();
+    await w.write(v);
+    await w.close();
+    diskState.set(p, { data: v, ...fileMeta(await fh.getFile()) });
+  }
+}
+
+// Saves run one after another; saveVFS.flush() returns a promise for the save it starts.
+let saveChain = Promise.resolve();
+function persistVFS() {
+  saveChain = saveChain
+    .then(() => (backend === 'local' ? syncFolder() : dbPut(serializeVFS())))
+    .catch((e) => { console.warn('Could not save files', e); flashStatus('Could not save files: ' + e.message); });
+  return saveChain;
+}
+const saveVFS = debounce(persistVFS, 400);
 const refreshFilesSoon = debounce(() => { if (currentTab === 'files') renderFiles(); }, 250);
 
 // Every change to the VFS (from the IDE or from a running program) schedules a save.
@@ -116,7 +252,7 @@ for (const m of ['createFile', 'createDirectory', 'writeData', 'writeText', 'ren
   const orig = vfs[m];
   vfs[m] = function (...args) {
     const r = orig.apply(this, args);
-    if (!loadingVFS) { saveVFS(); refreshFilesSoon(); }
+    if (!loadingVFS) { vfsChanges++; saveVFS(); refreshFilesSoon(); }
     return r;
   };
 }
@@ -281,7 +417,7 @@ function showTab(name) {
   updateTitle();
   if (name === 'code') { editor.refresh(); }
   if (name === 'fileeditor') { fileEditor.refresh(); }
-  if (name === 'files') renderFiles();
+  if (name === 'files') { renderFiles(); checkFolder(); }
   if (name === 'output') resizeScreen();
 }
 for (const b of document.querySelectorAll('.app-tab')) b.addEventListener('click', () => showTab(b.dataset.tab)); // include tabs add their own
@@ -1973,6 +2109,13 @@ async function addFiles(fileList, destPath) {
   flashStatus(`Added ${list.length} file(s)`);
 }
 
+// The Files tab's package menu (box icon) runs the hidden commands next to it
+attachMenu($('fs-more'), () => [
+  ['Upload Files…', () => $('fs-upload').click()],
+  ['Download Package', () => $('fs-zip-down').click()],
+  ['Upload Package…', () => $('fs-zip-up').click()],
+  ['Clear All…', () => $('fs-clear').click(), true],
+]);
 $('fs-upload').addEventListener('click', () => { $('upload-input').value = ''; $('upload-input').click(); });
 $('upload-input').addEventListener('change', (e) => addFiles(e.target.files, fsCwd));
 
@@ -2024,13 +2167,321 @@ $('zip-input').addEventListener('change', async (e) => {
 });
 
 $('fs-clear').addEventListener('click', async () => {
-  if (!(await confirmBox('Clear All', 'Delete every file and folder? This cannot be undone.', 'Delete All', true))) return;
+  const msg = backend === 'local'
+    ? `Delete every file and folder in "${folder.name}" on your computer? This cannot be undone.`
+    : 'Delete every file and folder? This cannot be undone.';
+  if (!(await confirmBox('Clear All', msg, 'Delete All', true))) return;
   vfs.reset();
   forgetPath('/');
   if (progPath === null && fePath) closeFileEditor(true);
   fsCwd = '/';
   renderFiles();
 });
+
+// ---------------------------------------------------------------- file storage (browser or local folder)
+function updateBackendUI() {
+  const sel = $('fs-backend');
+  const local = sel.querySelector('option[value="local"]'), pick = sel.querySelector('option[value="pick"]');
+  local.textContent = folder ? 'Folder: ' + folder.name : 'Local folder…';
+  pick.hidden = !folder;
+  local.disabled = pick.disabled = !canUseFolders;
+  sel.title = canUseFolders ? 'Where files are kept' : 'Local folders need a Chromium-based browser (Chrome, Edge)';
+  sel.value = backend;
+  $('fs-where').textContent = backend === 'local'
+    ? `Files are kept in the folder "${folder.name}" on your computer. Changes are written straight back to it, and changes made there by other programs show up here.`
+    : 'Files are stored in this browser only.';
+}
+
+// After the VFS has been replaced. A program without unsaved edits shows its file's new text;
+// one with edits keeps them (and is unsaved if its file is gone).
+function reconcileProgram() {
+  if (!progPath) return;
+  if (!getNode(progPath)) { forgetPath(progPath); return; }
+  const text = readTextFile(progPath) ?? '';
+  if (text === savedText) return;
+  if (!isDirty()) { const c = editor.getCursor(); editor.setValue(text); editor.setCursor(c); }
+  savedText = text;
+  updateTitle(); saveBuffer();
+}
+
+let switching = false;
+async function switchBackend(to, pickNew) {
+  if (switching) return;
+  switching = true;
+  try {
+    if (isRunning()) { await alertBox('File storage', 'Stop the program before changing where files are kept.'); return; }
+    let handle = folder;
+    if (to === 'local' && (pickNew || !handle)) {
+      try { handle = await window.showDirectoryPicker({ id: 'qb64ide', mode: 'readwrite' }); }
+      catch (e) { if (e.name !== 'AbortError') await alertBox('Local folder', e.message); return; }
+    }
+    if (to === 'local') {
+      let allowed;
+      try { allowed = await folderPermission(handle, true); }
+      catch (e) {
+        if (e.name === 'NotFoundError') await forgetMissingFolder(handle);
+        else await alertBox('Local folder', e.message);
+        return;
+      }
+      if (!allowed) { await alertBox('Local folder', `The IDE was not allowed to change files in "${handle.name}".`); return; }
+      if (!(await folderExists(handle))) { await forgetMissingFolder(handle); return; }
+    }
+    if (to === backend && handle === folder) return;
+    // the other editors show files that may not exist in the new place
+    await closeFileEditor(); if (fePath) return;
+    for (const t of [...incTabs]) { await closeIncludeTab(t); if (incTabs.includes(t)) return; }
+    await closeRecordEditor(); if (rec) return;
+
+    stopWatching();
+    await saveVFS.flush(); // finish writing to the old place
+    const prev = { backend, folder };
+    backend = to;
+    if (to === 'local') folder = handle;
+    try { await loadVFS(); }
+    catch (e) {
+      ({ backend, folder } = prev);
+      await loadVFS().catch(() => {});
+      if (backend === 'local') startWatching();
+      await alertBox('Local folder', e.message);
+      return;
+    }
+    store.set('fsBackend', backend);
+    if (backend === 'local') startWatching(); else stopWatching();
+    if (to === 'local') dbPut(folder, DB_FOLDER).catch((e) => console.warn('Could not remember the folder', e));
+    fsCwd = '/';
+    reconcileProgram();
+    flashStatus(backend === 'local' ? 'Using the folder ' + folder.name : 'Using browser storage');
+  } finally {
+    switching = false;
+    updateBackendUI();
+    if (currentTab === 'files') renderFiles();
+  }
+}
+$('fs-backend').addEventListener('change', (e) => {
+  const v = e.target.value;
+  updateBackendUI(); // shows the current choice until the switch is done
+  switchBackend(v === 'idb' ? 'idb' : 'local', v === 'pick');
+});
+
+// ---------------------------------------------------------------- folder watcher
+// While a local folder is in use, changes made to it by other programs are brought into the
+// VFS: FileSystemObserver reports them where the browser has it, otherwise the folder is
+// checked every 2 seconds while the page is visible. Files are updated in place (a running
+// program sees the new data), and open editors follow their files. When a file was changed
+// both in the folder and in the IDE, the user chooses which version to keep.
+let watcher = null, watchTimer = 0, checking = false;
+
+function stopWatching() {
+  if (watcher) { watcher.disconnect(); watcher = null; }
+  clearInterval(watchTimer); watchTimer = 0;
+}
+function startWatching() {
+  stopWatching();
+  if (backend !== 'local' || !folder) return;
+  const poll = () => { watchTimer = setInterval(() => { if (!document.hidden) checkFolder(); }, 2000); };
+  if (typeof FileSystemObserver !== 'function') { poll(); return; }
+  try {
+    const obs = new FileSystemObserver(() => checkFolderSoon());
+    watcher = obs;
+    obs.observe(folder, { recursive: true }).catch(() => { if (watcher === obs) { watcher = null; poll(); } });
+  } catch { watcher = null; poll(); }
+}
+const checkFolderSoon = debounce(() => checkFolder(), 250);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkFolderSoon(); });
+
+// Runs fn after any save in progress, so the two never overlap
+function inSaveOrder(fn) {
+  const step = saveChain.then(fn);
+  saveChain = step.catch((e) => { console.warn('Folder update failed', e); flashStatus('Could not read the folder: ' + e.message); });
+  return step;
+}
+const quietly = (fn) => { loadingVFS = true; try { return fn(); } finally { loadingVFS = false; } };
+
+async function checkFolder() {
+  if (backend !== 'local' || switching || checking) return;
+  checking = true;
+  try {
+    if (saveVFS.pending()) saveVFS.flush(); // write the IDE's changes first
+    const result = await inSaveOrder(applyDiskChanges).catch(() => null);
+    if (result && backend === 'local') await afterDiskChanges(result);
+  } finally { checking = false; }
+}
+
+// Compares the folder with diskState and brings what changed on disk into the VFS. Returns the
+// paths changed and removed, and the conflicts (changed on disk and in the IDE) for the user.
+async function applyDiskChanges() {
+  if (backend !== 'local') return null;
+  const scan = await scanFolder(folder);
+  const changed = [], removed = [], conflicts = [];
+  const changedInIDE = (node, was) => (node ? node.type !== vfs.FILE || !was || was === 'dir' || node.data !== was.data : !!was);
+
+  for (const p of [...diskState.keys()].sort()) {
+    if (!diskState.has(p)) continue;
+    const was = diskState.get(p), now = scan.get(p);
+    if (now !== undefined && (now === 'dir') === (was === 'dir')) continue;
+    const node = exactNode(p);
+    if (was === 'dir') {
+      if (node && node.type === vfs.DIRECTORY) quietly(() => removeTree(node));
+      for (const q of [...diskState.keys()]) if (q === p || q.startsWith(p + '/')) diskState.delete(q);
+      removed.push(p);
+    } else if (node && changedInIDE(node, was)) {
+      conflicts.push({ path: p, deleted: true });
+    } else {
+      if (node) quietly(() => vfs.removeFile(node));
+      diskState.delete(p);
+      removed.push(p);
+    }
+  }
+  for (const [p, now] of [...scan].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+    const was = diskState.get(p);
+    if (now === 'dir') {
+      if (was !== 'dir') {
+        const node = exactNode(p);
+        if (node && node.type !== vfs.DIRECTORY) continue; // a file in the IDE: it will replace the folder when saved
+        quietly(() => ensureDir(p));
+        diskState.set(p, 'dir');
+        changed.push(p);
+      }
+      continue;
+    }
+    if (was && was !== 'dir' && sameMeta(fileMeta(now), was)) continue;
+    const node = exactNode(p);
+    if (changedInIDE(node, was)) {
+      if (!conflicts.some((c) => c.path === p)) conflicts.push({ path: p });
+      continue;
+    }
+    let data;
+    try { data = await now.arrayBuffer(); }
+    catch { continue; } // still being written: the next check reads it
+    quietly(() => { (node || vfs.createFile(baseName(p), ensureDir(parentPath(p)))).data = data; });
+    diskState.set(p, { data, ...fileMeta(now) });
+    changed.push(p);
+  }
+  return { changed, removed, conflicts };
+}
+
+// The watcher's questions wait until no other dialog is open (they share the one dialog)
+async function askWhenFree(opts) {
+  while (document.querySelector('dialog[open]')) await new Promise((r) => setTimeout(r, 300));
+  return ask(opts);
+}
+
+async function afterDiskChanges({ changed, removed, conflicts }) {
+  for (const c of conflicts) {
+    const useDisk = await askWhenFree(c.deleted
+      ? { title: 'File deleted in the folder', message: `${c.path} was deleted in the folder "${folder.name}", but it was also changed in the IDE. Delete it here too, or keep the IDE's version?`, okText: 'Delete It', cancelText: 'Keep IDE Version', danger: true }
+      : { title: 'File changed in two places', message: `${c.path} was changed in the folder "${folder.name}" and also in the IDE. Which version do you want to keep?`, okText: 'Use Folder Version', cancelText: 'Keep IDE Version' });
+    if (backend !== 'local') return;
+    await inSaveOrder(async () => {
+      const f = await diskFile(c.path);
+      const node = exactNode(c.path);
+      if (useDisk) {
+        if (f) {
+          const data = await f.arrayBuffer();
+          quietly(() => { (node && node.type === vfs.FILE ? node : vfs.createFile(baseName(c.path), ensureDir(parentPath(c.path)))).data = data; });
+          diskState.set(c.path, { data, ...fileMeta(f) });
+          changed.push(c.path);
+        } else {
+          if (node && node.type === vfs.FILE) quietly(() => vfs.removeFile(node));
+          diskState.delete(c.path);
+          removed.push(c.path);
+        }
+      } else if (f) diskState.set(c.path, { data: null, ...fileMeta(f) }); // the next save writes the IDE's version over it
+      else diskState.delete(c.path);
+    }).catch(() => {});
+    if (!useDisk) saveVFS();
+  }
+  if (!changed.length && !removed.length) return;
+  if (currentTab === 'files') renderFiles();
+  const n = changed.length + removed.length;
+  flashStatus(`Updated from the folder: ${n} change${n === 1 ? '' : 's'}`);
+  for (const p of changed) await reloadEditors(p);
+  for (const p of removed) editorsLostFile(p);
+}
+
+// An editor showing a file that changed in the folder: reloaded if it has no unsaved edits,
+// otherwise the user chooses.
+async function reloadAsked(path) {
+  return !!(await askWhenFree({
+    title: 'File changed in the folder', message: `${path} was changed outside the IDE. Reload it and lose your unsaved edits?`,
+    okText: 'Reload', cancelText: 'Keep My Edits', danger: true,
+  }));
+}
+function setKeepingCursor(cm, text) { const c = cm.getCursor(); cm.setValue(text); cm.setCursor(c); }
+
+async function reloadEditors(p) {
+  const node = exactNode(p);
+  if (!node || node.type !== vfs.FILE) return;
+  const text = bytesToText(node.data);
+  if (progPath === p && text !== savedText) {
+    if (!isDirty() || await reloadAsked(p)) setKeepingCursor(editor, text);
+    savedText = text;
+    updateTitle(); saveBuffer();
+  }
+  if (fePath === p && text !== feSaved) {
+    if (fileEditor.getValue() === feSaved || await reloadAsked(p)) setKeepingCursor(fileEditor, text);
+    feSaved = text;
+    updateFileEditorLabel();
+  }
+  for (const t of incTabs) {
+    if (t.path !== p || text === t.saved) continue;
+    if (!incDirty(t) || await reloadAsked(p)) {
+      if (incEditor.getDoc() === t.doc) setKeepingCursor(incEditor, text); else t.doc.setValue(text);
+    }
+    t.saved = text;
+    incLabel(t);
+  }
+  if (rec && rec.path === p && (!rec.dirty || await reloadAsked(p))) {
+    rec.data = new Uint8Array(node.data.slice(0));
+    rec.length = node.data.byteLength;
+    setRecordDirty(false);
+    showRecord(Math.max(0, Math.min(rec.index, recCount() - 1)));
+  }
+  updateTitle();
+}
+
+// Editors showing a file deleted in the folder stay open, now unsaved: Save writes it again.
+function editorsLostFile(p) {
+  const under = (q) => q && (q === p || q.startsWith(p + '/'));
+  let any = false;
+  if (under(progPath)) { savedText = ''; any = true; updateTitle(); saveBuffer(); }
+  if (under(fePath)) { feSaved = ''; any = true; updateFileEditorLabel(); }
+  for (const t of incTabs) if (under(t.path)) { t.saved = ''; any = true; incLabel(t); }
+  if (rec && under(rec.path)) { setRecordDirty(true); any = true; }
+  if (any) flashStatus(`${p} was deleted in the folder: Save to keep it`);
+}
+
+// A remembered folder can be moved, renamed or deleted after it was chosen: its handle stays,
+// but reading it fails with NotFoundError. (Other errors are left to the caller's reading.)
+async function folderExists(handle) {
+  try { for await (const _ of handle.keys()) break; return true; }
+  catch (e) { return e.name !== 'NotFoundError'; }
+}
+// Takes a folder that no longer exists out of the drop-down (and the saved state), and says so
+async function forgetMissingFolder(handle) {
+  if (folder === handle) folder = null;
+  dbPut(null, DB_FOLDER).catch((e) => console.warn('Could not forget the folder', e));
+  updateBackendUI();
+  await alertBox('Folder not found', `The folder "${handle.name}" no longer exists on your computer: it may have been moved, renamed or deleted. It has been removed from the list. Choose "Local folder…" to pick a folder again.`);
+}
+
+// At startup: the folder used last time, if the browser still allows it (Chrome may ask again).
+async function restoreFolder() {
+  if (backend !== 'local') return;
+  try { folder = await dbGet(DB_FOLDER); } catch { folder = null; }
+  let ok = false;
+  let missing = false;
+  if (folder) {
+    try {
+      ok = await folderPermission(folder, false) ||
+        (await confirmBox('Local folder', `Open the folder "${folder.name}" again? Your browser will ask for permission.`, 'Open Folder')) &&
+        await folderPermission(folder, true);
+    } catch (e) { ok = false; if (e.name === 'NotFoundError') missing = true; }
+    if (ok && !(await folderExists(folder))) { ok = false; missing = true; }
+  }
+  if (!ok) { backend = 'idb'; store.set('fsBackend', 'idb'); }
+  if (missing) await forgetMissingFolder(folder);
+}
 
 // ---------------------------------------------------------------- keyword capitals
 // As in the QB64 IDE, keywords are written in capitals: a word as soon as it is finished (by a
@@ -2177,7 +2628,16 @@ $('caps-toggle').addEventListener('change', (e) => { capKeywords = e.target.chec
 
 // ---------------------------------------------------------------- startup
 (async () => {
-  await loadVFS();
+  await restoreFolder();
+  try { await loadVFS(); }
+  catch (e) { // the folder can't be read: use the browser's files
+    await alertBox('Local folder', e.message);
+    backend = 'idb';
+    await loadVFS();
+  }
+  startWatching();
+  if (!folder && canUseFolders) folder = await dbGet(DB_FOLDER).catch(() => null) || null;
+  updateBackendUI();
   const buf = store.get('buffer', null);
   if (buf && typeof buf.text === 'string') {
     editor.setValue(buf.text);

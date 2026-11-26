@@ -124,20 +124,29 @@
       <button type="button" id="fs-up" class="crt-btn" title="Up one folder">&#8593;</button>
       <span id="fs-path" class="crt-badge">/</span>
       <span class="app-grow"></span>
+      <select id="fs-backend" class="crt-field app-fs-backend" title="Where files are kept" aria-label="File storage">
+        <option value="idb">Browser storage</option>
+        <option value="local">Local folder…</option>
+        <option value="pick" hidden>Choose another folder…</option>
+      </select>
       <button type="button" id="fs-newfolder" class="crt-btn">New Folder</button>
       <button type="button" id="fs-newfile" class="crt-btn">New File</button>
-      <button type="button" id="fs-upload" class="crt-btn" title="Add files from your computer to this folder">Upload Files</button>
-      <button type="button" id="fs-zip-down" class="crt-btn" title="Download every file as one ZIP">Download Package</button>
-      <button type="button" id="fs-zip-up" class="crt-btn" title="Add the contents of a ZIP (overwrites same-named files)">Upload Package</button>
-      <button type="button" id="fs-clear" class="crt-btn crt-btn-danger" title="Delete every file">Clear All</button>
+      <button type="button" id="fs-more" class="crt-btn app-icon-btn" title="Upload, download or clear files" aria-label="More file actions" aria-haspopup="menu" aria-expanded="false"><svg class="app-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3.5 7.5 12 3l8.5 4.5v9L12 21l-8.5-4.5z"/><path d="M3.5 7.5 12 12l8.5-4.5M12 12v9"/></svg><span class="app-caret" aria-hidden="true">&#9662;</span></button>
+      <!-- the menu's commands: fs-more's menu clicks these -->
+      <span id="fs-commands" hidden>
+        <button type="button" id="fs-upload" title="Add files from your computer to this folder">Upload Files</button>
+        <button type="button" id="fs-zip-down" title="Download every file as one ZIP">Download Package</button>
+        <button type="button" id="fs-zip-up" title="Add the contents of a ZIP (overwrites same-named files)">Upload Package</button>
+        <button type="button" id="fs-clear" title="Delete every file">Clear All</button>
+      </span>
     </div>
     <div class="app-scroll" id="fs-drop">
       <table class="crt-table">
         <thead><tr><th>Name</th><th class="num">Size</th><th>Actions</th></tr></thead>
         <tbody id="fs-rows"></tbody>
       </table>
-      <p id="fs-empty" class="app-empty" hidden>This folder is empty. Drop files here or use Upload Files.</p>
-      <p class="app-note">Files are stored in this browser only. Programs can read and write them with <code>OPEN</code>, <code>PRINT #</code>, <code>INPUT #</code>, <code>KILL</code>, <code>MKDIR</code> and so on.</p>
+      <p id="fs-empty" class="app-empty" hidden>This folder is empty. Drop files here, or choose Upload Files from the package menu (the box button).</p>
+      <p class="app-note"><span id="fs-where">Files are stored in this browser only.</span> Programs can read and write them with <code>OPEN</code>, <code>PRINT #</code>, <code>INPUT #</code>, <code>KILL</code>, <code>MKDIR</code> and so on.</p>
     </div>
   </section>
 
@@ -230,7 +239,7 @@
 
 <footer class="crt-footer app-footer">
   <div class="crt-footer-inner">
-    <p>Runs entirely in your browser. Nothing is uploaded.</p>
+    <p>Runs entirely in your browser. Nothing is uploaded to a server.</p>
     <nav aria-label="Project links">
       <a class="crt-footer-link" href="https://github.com/boxgaming/qbjs/wiki" target="_blank" rel="noopener">QBJS Docs</a>
     </nav>
