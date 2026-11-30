@@ -8,8 +8,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Doto:wght@400..900&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="crt.css">
-<link rel="stylesheet" href="qbjs/codemirror/codemirror.min.css">
-<link rel="stylesheet" href="qbjs/codemirror/dialog.css">
+<link rel="stylesheet" href="engine/codemirror/codemirror.min.css">
+<link rel="stylesheet" href="engine/codemirror/dialog.css">
 <link rel="stylesheet" href="app.css">
 </head>
 <body class="crt crt-scanlines">
@@ -194,8 +194,10 @@
       </div>
       <div class="crt-legend-box">
         <span class="crt-legend">Credits</span>
-        <p>QBJS &copy; 2022-2026 boxgaming, MIT License (<a href="qbjs/LICENSE" target="_blank">license</a>,
-          <a href="qbjs/3rd-party-licenses.html" target="_blank">third-party licenses</a>).</p>
+        <p>Runs on <a href="https://github.com/MidiHax/qbjs-plus" target="_blank" rel="noopener">QBJS+</a>, a fork of
+          <a href="https://github.com/boxgaming/qbjs" target="_blank" rel="noopener">QBJS</a>.</p>
+        <p>QBJS &copy; 2022-2026 boxgaming, MIT License (<a href="engine/LICENSE" target="_blank">license</a>,
+          <a href="engine/3rd-party-licenses.html" target="_blank">third-party licenses</a>).</p>
       </div>
     </div>
   </section>
@@ -289,19 +291,19 @@
 <input type="file" id="upload-input" multiple hidden>
 <input type="file" id="zip-input" accept=".zip" hidden>
 
-<script src="qbjs/codemirror/codemirror.min.js"></script>
-<script src="qbjs/codemirror/qb-lang.js"></script>
-<script src="qbjs/codemirror/active-line.js"></script>
-<script src="qbjs/codemirror/dialog.js"></script>
-<script src="qbjs/codemirror/searchcursor.js"></script>
-<script src="qbjs/codemirror/search.js"></script>
-<script src="qbjs/util/pako.2.1.0.min.js"></script>
-<script src="qbjs/util/jszip.min.js"></script>
-<script src="qbjs/vfs.js"></script>
-<script src="gx/gx.js"></script>
-<script src="qbjs/qb.js"></script>
-<script src="qbjs/qb2js.js"></script>
-<script src="qbjs/runner.js"></script>
+<script src="engine/codemirror/codemirror.min.js"></script>
+<script src="engine/codemirror/qb-lang.js"></script>
+<script src="engine/codemirror/active-line.js"></script>
+<script src="engine/codemirror/dialog.js"></script>
+<script src="engine/codemirror/searchcursor.js"></script>
+<script src="engine/codemirror/search.js"></script>
+<script src="engine/util/pako.2.1.0.min.js"></script>
+<script src="engine/util/jszip.min.js"></script>
+<script src="engine/vfs.js"></script>
+<script src="engine/gx/gx.js"></script>
+<script src="engine/qb.js"></script>
+<script src="engine/qb2js.js"></script>
+<script src="engine/runner.js"></script>
 <script src="records.js"></script>
 <script src="app.js"></script>
 </body>

@@ -1,5 +1,5 @@
 /* QBJS+ IDE: editor, runner and virtual file system UI around the QBJS engine
- * (qbjs/qb2js.js compiler, qbjs/qb.js + gx/gx.js runtime, qbjs/vfs.js file system).
+ * (engine/qb2js.js compiler, engine/qb.js + engine/gx/gx.js runtime, engine/vfs.js file system).
  */
 (() => {
 'use strict';
@@ -1395,7 +1395,7 @@ setOutlineVisible(!narrowScreen.matches && store.get('outline', true));
 refreshOutline.flush();
 
 // ---------------------------------------------------------------- run / stop
-// Compiling and running is done by qbjs/runner.js (QBRunner), shared with the embedded
+// Compiling and running is done by engine/runner.js (QBRunner), shared with the embedded
 // player; this part shows what happens in the IDE's tabs, status and debugger.
 let lastRunFailed = false;
 const fontsReady = Promise.all([
@@ -1457,7 +1457,7 @@ $('btn-run').addEventListener('click', () => runProgram());
 $('btn-stop').addEventListener('click', stopProgram);
 // ---------------------------------------------------------------- debugger
 // Debug (or F8) compiles the program with a hook before each line (see DebugHook in
-// tools/qb2js.bas and QB.dbgHit in qb.js). The program stops at a breakpoint, after Step, or
+// engine/tools/qb2js.bas and QB.dbgHit in qb.js). The program stops at a breakpoint, after Step, or
 // at the next line after Pause; the line about to run is highlighted, in the program's editor
 // or in an include tab. Continue and Step go on from there. An include file is compiled from
 // the file system, so its tab should be saved for its lines to match.

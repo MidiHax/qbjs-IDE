@@ -5,22 +5,21 @@ Layout
 | `index.html`, `app.js`, `app.css` | The IDE |
 | `records.js` | `TYPE` parsing and record layout for the Record Editor |
 | `crt.css` | CRT Vibe theme |
-| `qbjs/` | QBJS compiler (`qb2js.js`), runtime (`qb.js`), file system (`vfs.js`), compile-and-run loop shared by the IDE and the embedded player (`runner.js`), fonts, CodeMirror, JSZip, pako, and the QBJS licenses |
-| `embed/` | Embedding programs in other web pages (guide: `doc/embedding.md`; every form live in `demo.html`, with its programs in `demo/`). `qb-embed.js` defines `<qb-program>` (inline source, a `.bas` or `.zip` package in `src`; attributes, methods and events at the top of the file). It shows `player.html`, which runs one program in a sandboxed iframe and shows only its screen, driven by `postMessage` (protocol at the top of `player.js`). `player.html` also works without the script, as a plain `<iframe>` or a shareable link, with the settings in its URL (`?src=…`, `#code=…`; see the top of `player.js`). The host serving it must send `Access-Control-Allow-Origin: *` (the sandboxed page loads the fonts and `lib/` cross-origin). |
-| `gx/` | QBJS game/graphics engine. Must stay at the site root: the runtime loads its font images from `gx/` relative to the page. |
-| `lib/` | QBJS `Import` libraries (`lib/web/console.bas` etc.). Must stay at the site root for the same reason. |
-| `tools/qb2js.bas` | Source of the QBJS compiler, written in QBJS BASIC. `qbjs/qb2js.js` is built from it. |
-| `tools/qbc.js` | Command-line compiler (Node). Rebuilds the compiler, or compiles a program for inspection. |
-| `tests/random/` | RANDOM/BINARY file test programs, with reference output and data files from QB64 |
-| `tests/types/` | Fixed-length string, record copy and text file test programs, with reference output from QB64 |
-| `tests/errors/` | `ON ERROR` test programs, with reference output from QB64 |
-| `tests/run/` | `RUN` and file name test programs (upload the folder), with expected output |
-| `tests/input/` | `INPUT #` and `WRITE #` test programs, with reference output from QB64 |
-| `tests/print/` | `SPC`/`TAB` and `PRINT` test program, with reference output |
-| `tests/if/` | One-line `IF` test program, with reference output from QB64 |
-| `tests/data/` | `DATA` and `READ` test program, with reference output from QB64 |
-| `tests/names/` | Variable names with type suffixes (`k`, `k$`, `k%`), with reference output from QB64 |
-| `tests/functions/` | FUNCTIONs returning a `TYPE`, and `FUNCTION f AS type` without parentheses, with expected output checked by hand (QB64 can't run it) |
-| `tests/goto/` | `GOTO`, `GOSUB`, line number and `RESUME label` test programs, with reference output from QB64 |
 | `tests/records/` | Unit tests for `records.js` (`node tests/records/records-test.js`) |
-| `tests/viewprint/` | `VIEW PRINT` and bottom-line scrolling test programs, with reference output from QB64 |
+| `engine/` | [QBJS+](https://github.com/MidiHax/qbjs-plus) v1.0.0: the compiler (`qb2js.js`), runtime (`qb.js`, `gx/`), file system (`vfs.js`), compile-and-run loop (`runner.js`), `Import` libraries (`lib/`), fonts, CodeMirror, JSZip and pako. It is a copy of a QBJS+ release; **don't edit it here** (see below). |
+
+The IDE uses QBJS+'s public API: `QBRunner.run`, the `QB.dbg*` debugger calls, `QB.setTitleHandler`, `setSourceDecoder`, `setCommand`, `resize`, the `vfs` API, and `GX.vfs()` and `GX.fullScreen()`. QBJS+ finds its own fonts and `lib/` files relative to `engine/qb.js`, so it needs no setup.
+
+`engine/` also holds things the IDE doesn't use: upstream's QBJS IDE, its samples, the embeddable player (`embed/`), the compiler's source (`tools/qb2js.bas`) and QBJS+'s tests. They are served but nothing links to them.
+
+Updating the engine
+-------------------
+`engine/` is a `git subtree` of [MidiHax/qbjs-plus](https://github.com/MidiHax/qbjs-plus). Engine changes are made in that repository, released with a tag, and then pulled in here:
+
+```
+git subtree pull --prefix=engine https://github.com/MidiHax/qbjs-plus vX.Y.Z --squash
+```
+
+Update the version in the table above. To try an unreleased engine, pull from a local clone instead (`git subtree pull --prefix=engine ../qbjs-plus main --squash`), and pull the tag once it's released.
+
+Never commit changes to files in `engine/` here: the next `subtree pull` would conflict with them, or quietly undo them.

@@ -3,7 +3,7 @@ QBJS+ IDE
 
 A browser IDE for writing and running QB64 / QBasic programs, with a virtual file system that persists in the browser.
 
-Programs are compiled to JavaScript and run by QBJS+, an improved version of [QBJS](https://github.com/boxgaming/qbjs) (MIT License). The changes are listed in [doc/qbjs-delta.md](doc/qbjs-delta.md).
+Programs are compiled to JavaScript and run by QBJS+, an improved version of [QBJS](https://github.com/boxgaming/qbjs) (MIT License). QBJS+ lives in its own repository, [MidiHax/qbjs-plus](https://github.com/MidiHax/qbjs-plus), which also has the embeddable player; this IDE carries a copy of a QBJS+ release in `engine/`.
 
 > [!TIP]
 > [Try it out!](https://midihax.github.io/qbjs-IDE/)
@@ -34,7 +34,7 @@ Features
 
 Local Hosting
 -------------
-To run the IDE locally, serve the folder over HTTP (opening `index.html` as a `file://` URL won't work, because `Import` statements fetch `lib/*.bas`):
+To run the IDE locally, serve the folder over HTTP (opening `index.html` as a `file://` URL won't work, because `Import` statements fetch `engine/lib/*.bas`):
 
 ```
 python -m http.server 8000
@@ -42,7 +42,7 @@ python -m http.server 8000
 
 Additional Documentation
 ------------------------
-- [Embed a QB Program in your Web Page](doc/embedding.md)
-- [Project layout](doc/layout.md)
-- [Deviance from QBJS](doc/qbjs-delta.md)
-- [Known Limitations](doc/limitations.md)
+- [Project layout, and updating the engine](doc/layout.md)
+- [Embed a QB Program in your Web Page](engine/doc/embedding.md)
+- [Changes in QBJS+ from QBJS](engine/CHANGES-FROM-QBJS.md)
+- [Known Limitations](engine/doc/limitations.md)

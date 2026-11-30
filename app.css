@@ -1,7 +1,7 @@
 /* QBJS+ IDE layout on top of crt.css */
 
-@font-face { font-family: dosvga;  src: url(qbjs/qbjs.woff2); }
-@font-face { font-family: dosvga8; src: url(qbjs/fonts/WebPlus_IBM_EGA_8x8.woff); }
+@font-face { font-family: dosvga;  src: url(engine/qbjs.woff2); }
+@font-face { font-family: dosvga8; src: url(engine/fonts/WebPlus_IBM_EGA_8x8.woff); }
 
 html, body { height: 100%; }
 body {
