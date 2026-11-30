@@ -1,9 +1,9 @@
-QB64 IDE
-========
+QBJS+ IDE
+==========
 
 A browser IDE for writing and running QB64 / QBasic programs, with a virtual file system that persists in the browser.
 
-Programs are compiled to JavaScript and run by [QBJS](https://github.com/boxgaming/qbjs) (MIT License).
+Programs are compiled to JavaScript and run by QBJS+, an improved version of [QBJS](https://github.com/boxgaming/qbjs) (MIT License). The changes are listed in [doc/qbjs-delta.md](doc/qbjs-delta.md).
 
 > [!TIP]
 > [Try it out!](https://midihax.github.io/qbjs-IDE/)

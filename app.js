@@ -1,4 +1,4 @@
-/* QB64 IDE: editor, runner and virtual file system UI around the QBJS engine
+/* QBJS+ IDE: editor, runner and virtual file system UI around the QBJS engine
  * (qbjs/qb2js.js compiler, qbjs/qb.js + gx/gx.js runtime, qbjs/vfs.js file system).
  */
 (() => {
@@ -7,7 +7,7 @@
 const $ = (id) => document.getElementById(id);
 const vfs = GX.vfs();
 
-const STARTER = `' Welcome to the QB64 IDE!
+const STARTER = `' Welcome to the QBJS+ IDE!
 ' Press Run (Ctrl+R or F5) to try this program.
 
 CLS
@@ -498,7 +498,7 @@ function updateTitle() {
   const dirty = inc ? incDirty(incActive) : isDirty();
   $('file-badge').textContent = name + (dirty ? ' *' : '');
   $('file-badge').title = inc ? 'Include file in the editor' : 'Program in the editor';
-  document.title = baseName(name) + (dirty ? ' *' : '') + ' - QB64 IDE';
+  document.title = baseName(name) + (dirty ? ' *' : '') + ' - QBJS+ IDE';
 }
 const saveBuffer = debounce(() => store.set('buffer', { path: progPath, untitledName, text: editor.getValue(), savedText }), 400);
 editor.on('changes', () => { updateTitle(); saveBuffer(); clearErrorMarks(); });

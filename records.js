@@ -1,4 +1,4 @@
-/* QB64 IDE: TYPE definitions and RANDOM file records, for the Record Editor.
+/* QBJS+ IDE: TYPE definitions and RANDOM file records, for the Record Editor.
  *
  * parseTypes(text) finds the TYPE ... END TYPE blocks in QBasic source.
  * layoutType(name, types) works out the byte layout of a record of that TYPE, with nested
