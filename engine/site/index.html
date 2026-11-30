@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QBJS+: QBasic programs in the browser</title>
+<meta name="description" content="QBJS+ runs QBasic and QB64 programs in the browser. A fork of QBJS with GOTO, ON ERROR, RANDOM files, VIEW PRINT and more.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23061214'/%3E%3Crect x='2' y='11' width='6' height='2' fill='%2354d6e8'/%3E%3C/svg%3E">
+<!-- The front page of the QBJS+ website. The Pages workflow (.github/workflows/pages.yml)
+     puts it at index.html and moves upstream's QBJS IDE to qbjs-ide.html. -->
+<style>
+  :root {
+    --bg: #061214; --panel: #0b1f22; --line: #17393e; --text: #cfe9ec; --muted: #8fb3b8;
+    --accent: #54d6e8; --accent-ink: #061214;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 17px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 920px; margin: 0 auto; padding: 48px 24px 64px; }
+  h1 { font-size: 44px; line-height: 1.1; margin: 0 0 8px; letter-spacing: -0.02em; }
+  h1 span { color: var(--accent); }
+  h2 { font-size: 20px; margin: 48px 0 12px; }
+  p { margin: 0 0 12px; }
+  .lede { font-size: 20px; color: var(--muted); max-width: 680px; margin-bottom: 28px; }
+  .version { font-family: ui-monospace, Consolas, monospace; font-size: 14px; color: var(--muted); }
+  a { color: var(--accent); }
+  .screen {
+    margin: 28px 0 8px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden;
+    background: #000; aspect-ratio: 640 / 510; max-width: 640px;
+  }
+  .caption { font-size: 14px; color: var(--muted); }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 28px 0 0; }
+  .button {
+    display: inline-block; padding: 10px 18px; border-radius: 6px; text-decoration: none;
+    border: 1px solid var(--accent); font-weight: 600;
+  }
+  .button.primary { background: var(--accent); color: var(--accent-ink); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 18px 20px; }
+  .card h3 { margin: 0 0 6px; font-size: 17px; }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  code { font-family: ui-monospace, Consolas, monospace; font-size: 0.92em; color: var(--text); }
+  ul { padding-left: 20px; margin: 0; }
+  li { margin: 4px 0; }
+  footer { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+</style>
+<script src="embed/qb-embed.js" defer></script>
+</head>
+<body>
+<main>
+  <h1>QBJS<span>+</span></h1>
+  <p class="version">Version 1.0.0 · based on QBJS 0.11.6</p>
+  <p class="lede">Run QBasic and QB64 programs in the browser. QBJS+ is a fork of
+    <a href="https://github.com/boxgaming/qbjs">QBJS</a> that lets more classic QBasic programs
+    run unchanged.</p>
+
+  <div class="screen">
+    <qb-program width="100%" height="calc(100% - 30px)" controls autostart>
+<script type="text/x-qbasic">
+SCREEN 12
+_TITLE "Hello from QBJS+"
+FOR i = 1 TO 56
+    CIRCLE (320, 240), i * 4, (i MOD 14) + 1
+    _LIMIT 40
+NEXT i
+COLOR 15
+LOCATE 15, 34: PRINT " QBJS+ 1.0.0 "
+LOCATE 29, 2: PRINT "GOTO, ON ERROR, RANDOM files and more...";
+</script>
+    </qb-program>
+  </div>
+  <p class="caption">A QBasic program running on this page with the embedded player.</p>
+
+  <div class="actions">
+    <a class="button primary" href="https://midihax.github.io/qbjs-IDE/">Open the QBJS+ IDE</a>
+    <a class="button" href="embed/demo.html">Embedding demo</a>
+    <a class="button" href="https://github.com/MidiHax/qbjs-plus">Source on GitHub</a>
+  </div>
+
+  <h2>What QBJS+ adds</h2>
+  <div class="grid">
+    <div class="card"><h3>Classic control flow</h3>
+      <p><code>GOTO</code>, <code>GOSUB</code>, line numbers, <code>ON ... GOTO</code>, and
+        <code>ON ERROR</code> with <code>RESUME</code> and QBasic error numbers.</p></div>
+    <div class="card"><h3>QBasic rules</h3>
+      <p>Variable names with suffixes (<code>k</code>, <code>k$</code> and <code>k%</code> are
+        different), <code>DATA</code>, one-line <code>IF</code>, <code>VIEW PRINT</code>,
+        <code>SPC</code> and <code>TAB</code>.</p></div>
+    <div class="card"><h3>Files</h3>
+      <p><code>RANDOM</code> files with records, <code>INPUT #</code> and <code>WRITE #</code>,
+        <code>RUN "program"</code>, <code>COMMAND$</code>, and DOS-style file names.</p></div>
+    <div class="card"><h3>For your pages</h3>
+      <p>An embedded player for any web page: inline code, a <code>.bas</code> file, a
+        <code>.zip</code> package, or a plain iframe link.</p></div>
+  </div>
+
+  <h2>Documentation</h2>
+  <ul>
+    <li><a href="https://github.com/MidiHax/qbjs-plus/blob/main/doc/embedding.md">Embedding programs in web pages</a></li>
+    <li><a href="https://github.com/MidiHax/qbjs-plus/blob/main/CHANGES-FROM-QBJS.md">Every change from QBJS</a></li>
+    <li><a href="https://github.com/MidiHax/qbjs-plus/blob/main/doc/limitations.md">Known limitations</a></li>
+    <li><a href="https://github.com/boxgaming/qbjs/wiki">QBJS documentation</a> (the language and its keywords)</li>
+  </ul>
+
+  <footer>
+    <p>QBJS+ is not the official QBJS. QBJS is by boxgaming, at
+      <a href="https://qbjs.org">qbjs.org</a>. MIT License.</p>
+    <p>Upstream's own QBJS IDE is kept on this site at <a href="qbjs-ide.html">qbjs-ide.html</a>,
+      unchanged and not supported. It may not work with QBJS+; use the QBJS+ IDE instead.</p>
+  </footer>
+</main>
+</body>
+</html>
