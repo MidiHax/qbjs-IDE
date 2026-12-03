@@ -3,7 +3,8 @@
  * parseTypes(text) finds the TYPE ... END TYPE blocks in QBasic source.
  * layoutType(name, types) works out the byte layout of a record of that TYPE, with nested
  * TYPEs flattened into dotted fields (pos.x, pos.y), the way GET and PUT store them: fields
- * one after the other, no padding, numbers little-endian, STRING * n as n bytes.
+ * one after the other, no padding, numbers little-endian, STRING * n as n bytes. An array
+ * field (scores(1 TO 5) AS INTEGER) is its elements in a row, the first subscript fastest.
  * readField / writeField convert one field between those bytes and the text in the editor.
  *
  * Plain script: defines window.QBRecords (or module.exports under node, for tests).
@@ -52,8 +53,42 @@ function codePart(line) {
 
 const TYPE_SPEC = /^(STRING\s*\*\s*([A-Za-z_][\w.]*|\d+)|_?UNSIGNED\s+[A-Za-z_]\w*|[A-Za-z_]\w*)/i;
 
-// One field line inside a TYPE block: "name AS type" or QB64's "AS type name1, name2".
-// Returns [{ name, type, strLen }] or { error }.
+// splits at the commas that are not inside parentheses: "a(1, 2), b" -> ["a(1, 2)", "b"]
+function splitTop(text) {
+  const out = [];
+  let depth = 0, start = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '(') depth++;
+    else if (text[i] === ')') depth--;
+    else if (text[i] === ',' && depth === 0) { out.push(text.slice(start, i)); start = i + 1; }
+  }
+  out.push(text.slice(start));
+  return out.map((x) => x.trim());
+}
+
+// The bounds of an array field, "1 TO 5, 3" -> [{ l: 1, u: 5 }, { l: 0, u: 3 }], with numbers
+// or CONSTs; or { error }.
+function parseDims(text, consts) {
+  const num = (t) => {
+    t = t.trim();
+    if (/^[-+]?\d+$/.test(t)) return +t;
+    const c = consts.get(t.toUpperCase());
+    return Number.isInteger(c) ? c : NaN;
+  };
+  const dims = [];
+  for (const part of splitTop(text)) {
+    const m = /^(.+?)\s+TO\s+(.+)$/i.exec(part);
+    const d = m ? { l: num(m[1]), u: num(m[2]) } : { l: 0, u: num(part) };
+    if (!part || isNaN(d.l) || isNaN(d.u)) return { error: 'cannot read the array size "(' + text + ')"' };
+    if (d.u < d.l) return { error: 'the array size "(' + text + ')" has no elements' };
+    dims.push(d);
+  }
+  return dims;
+}
+
+// One field line inside a TYPE block: "name AS type" or QB64's "AS type name1, name2"; a
+// name may be a fixed-size array, "scores(1 TO 5)". Returns [{ name, type, strLen, dims }]
+// (dims only for an array) or { error }.
 function parseField(stmt, consts) {
   let names, spec;
   let m = /^AS\s+(.*)$/i.exec(stmt);
@@ -61,14 +96,26 @@ function parseField(stmt, consts) {
     const t = TYPE_SPEC.exec(m[1]);
     if (!t) return { error: 'cannot read the type in "' + stmt + '"' };
     spec = t[0];
-    names = m[1].slice(spec.length).split(',').map((s) => s.trim());
+    names = splitTop(m[1].slice(spec.length));
   } else {
-    m = /^([A-Za-z_][\w.]*)\s+AS\s+(.+)$/i.exec(stmt);
+    m = /^([A-Za-z_][\w.]*\s*(?:\([^()]*\))?)\s+AS\s+(.+)$/i.exec(stmt);
     if (!m) return { error: 'cannot read the field "' + stmt + '"' };
     names = [m[1]];
     spec = m[2].trim();
   }
-  if (!names.length || names.some((n) => !/^[A-Za-z_][\w.]*$/.test(n))) return { error: 'cannot read the field names in "' + stmt + '"' };
+  const fields = [];
+  for (const n of names) {
+    const a = /^([A-Za-z_][\w.]*)\s*(?:\(([^()]*)\))?$/.exec(n);
+    if (!a) return { error: 'cannot read the field names in "' + stmt + '"' };
+    const f = { name: a[1] };
+    if (a[2] !== undefined) {
+      const dims = parseDims(a[2], consts);
+      if (dims.error) return { error: dims.error + ' in "' + stmt + '"' };
+      f.dims = dims;
+    }
+    fields.push(f);
+  }
+  if (!fields.length) return { error: 'cannot read the field names in "' + stmt + '"' };
   const s = /^STRING\s*\*\s*(.+)$/i.exec(spec);
   let type, strLen = 0;
   if (s) {
@@ -80,7 +127,7 @@ function parseField(stmt, consts) {
     const n = normalizeType(spec);
     type = SIZES[n] || UNSUPPORTED[n] ? n : spec.trim(); // a TYPE name keeps its spelling, for messages
   }
-  return names.map((name) => ({ name, type, strLen }));
+  return fields.map((f) => ({ ...f, type, strLen }));
 }
 
 // Finds the TYPEs in QBasic source: Map of upper-case name -> { name, line, fields, error }.
@@ -117,35 +164,70 @@ function parseTypes(text, into = new Map(), consts = new Map(), source = '') {
 }
 
 // The byte layout of a record: { size, items, error }. items lists the fields in order, with
-// group headers for nested TYPEs: { kind: 'group'|'field', path, depth, type, typeName,
-// offset, size, strLen }.
+// group headers for nested TYPEs and array fields: { kind: 'group'|'field', path, name, depth,
+// type, base, offset, size, strLen }. An array field's elements are named (1), (2) or (0, 1).
+const MAX_ELEMENTS = 10000; // more fields than that can't be shown
+
+// each index list of dims, the first subscript changing fastest (as QBasic stores arrays)
+function arrayIndexes(dims) {
+  const out = [], idx = dims.map((d) => d.l);
+  for (;;) {
+    out.push(idx.slice());
+    let k = 0;
+    while (k < idx.length && ++idx[k] > dims[k].u) { idx[k] = dims[k].l; k++; }
+    if (k === idx.length) return out;
+  }
+}
+
 function layoutType(name, types) {
   const items = [];
   let error = '';
+  let count = 0;
+  function typeText(f) {
+    if (f.type === 'STRING' && f.strLen) return 'STRING * ' + f.strLen;
+    if (SIZES[f.type] || UNSUPPORTED[f.type]) return f.type;
+    const sub = types.get(f.type.toUpperCase());
+    return sub ? sub.name : f.type;
+  }
+  // one value of field f (a whole field, or one element of an array field)
+  function place(f, path, label, depth, offset, stack) {
+    if (++count > MAX_ELEMENTS) { error = error || 'the record has more than ' + MAX_ELEMENTS + ' fields'; return offset; }
+    if (f.type === 'STRING' && f.strLen) {
+      items.push({ kind: 'field', path, name: label, depth, type: 'STRING * ' + f.strLen, base: 'STRING', offset, size: f.strLen, strLen: f.strLen });
+      return offset + f.strLen;
+    }
+    if (SIZES[f.type]) {
+      items.push({ kind: 'field', path, name: label, depth, type: f.type, base: f.type, offset, size: SIZES[f.type] });
+      return offset + SIZES[f.type];
+    }
+    if (UNSUPPORTED[f.type]) { error = error || path + ': ' + UNSUPPORTED[f.type]; return offset; }
+    const header = { kind: 'group', path, name: label, depth, type: typeText(f), offset, size: 0 };
+    items.push(header);
+    const end = walk(f.type, path + '.', depth + 1, offset, stack);
+    header.size = end - offset;
+    return end;
+  }
   function walk(tname, prefix, depth, offset, stack) {
     const t = types.get(tname.toUpperCase());
     if (!t) { error = error || 'TYPE ' + tname + ' is not defined'; return offset; }
     if (stack.includes(t.name.toUpperCase())) { error = error || 'TYPE ' + t.name + ' contains itself'; return offset; }
     if (t.error) { error = error || t.name + ': ' + t.error; return offset; }
     if (!t.fields.length) { error = error || 'TYPE ' + t.name + ' has no fields'; return offset; }
+    const inner = stack.concat(t.name.toUpperCase());
     for (const f of t.fields) {
       const path = prefix + f.name;
-      if (f.type === 'STRING' && f.strLen) {
-        items.push({ kind: 'field', path, name: f.name, depth, type: 'STRING * ' + f.strLen, base: 'STRING', offset, size: f.strLen, strLen: f.strLen });
-        offset += f.strLen;
-      } else if (SIZES[f.type]) {
-        items.push({ kind: 'field', path, name: f.name, depth, type: f.type, base: f.type, offset, size: SIZES[f.type] });
-        offset += SIZES[f.type];
-      } else if (UNSUPPORTED[f.type]) {
-        error = error || path + ': ' + UNSUPPORTED[f.type];
-      } else {
-        const sub = types.get(f.type.toUpperCase());
-        const header = { kind: 'group', path, name: f.name, depth, type: sub ? sub.name : f.type, offset, size: 0 };
-        items.push(header);
-        const end = walk(f.type, path + '.', depth + 1, offset, stack.concat(t.name.toUpperCase()));
-        header.size = end - offset;
-        offset = end;
+      if (!f.dims) { offset = place(f, path, f.name, depth, offset, inner); continue; }
+      const n = f.dims.reduce((p, d) => p * (d.u - d.l + 1), 1);
+      if (n > MAX_ELEMENTS) { error = error || path + ': the array has more than ' + MAX_ELEMENTS + ' elements'; continue; }
+      const header = { kind: 'group', path, name: f.name + '(' + f.dims.map((d) => d.l + ' TO ' + d.u).join(', ') + ')', depth, type: typeText(f), offset, size: 0 };
+      items.push(header);
+      const start = offset;
+      for (const idx of arrayIndexes(f.dims)) {
+        const sub = '(' + idx.join(', ') + ')';
+        offset = place(f, path + sub, sub, depth + 1, offset, inner);
+        if (error) break;
       }
+      header.size = offset - start;
     }
     return offset;
   }

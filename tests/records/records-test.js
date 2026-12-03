@@ -60,4 +60,47 @@ eq('integer whole', R.checkField(f('INTEGER'), '1.5'), 'Enter a whole number.');
 eq('string too long', R.checkField({ base: 'STRING', size: 3 }, 'abcd'), 'At most 3 characters.');
 eq('double D exponent', R.checkField(f('DOUBLE'), '1.5D3'), '');
 eq('bad number', R.checkField(f('SINGLE'), 'abc'), 'Enter a number.');
+// fixed-size arrays in TYPEs: the record of engine/test/plus/typearrays/t2.bas
+const at = R.parseTypes(`
+CONST HI = 3
+TYPE PointT
+    x AS INTEGER
+    y AS INTEGER
+END TYPE
+TYPE Rec
+    id AS INTEGER
+    v(1 TO HI) AS INTEGER
+    g(1, 1) AS _UNSIGNED _BYTE
+    AS STRING * 2 s(1)
+    p(1) AS PointT
+END TYPE
+TYPE Neg
+    a(-1 TO 0) AS LONG
+END TYPE
+TYPE NoSize
+    a() AS INTEGER
+END TYPE
+TYPE Empty
+    a(5 TO 1) AS INTEGER
+END TYPE
+TYPE Huge
+    a(99999) AS _BYTE
+END TYPE
+`);
+const al = R.layoutType('Rec', at);
+eq('array record error', al.error, '');
+eq('array record size', al.size, 24);
+eq('array record items', al.items.map((i) => `${'  '.repeat(i.depth)}${i.kind === 'group' ? '[' + i.name + ']' : i.name} ${i.path}:${i.type}@${i.offset}+${i.size}`), [
+  'id id:INTEGER@0+2',
+  '[v(1 TO 3)] v:INTEGER@2+6', '  (1) v(1):INTEGER@2+2', '  (2) v(2):INTEGER@4+2', '  (3) v(3):INTEGER@6+2',
+  '[g(0 TO 1, 0 TO 1)] g:_UNSIGNED _BYTE@8+4', '  (0, 0) g(0, 0):_UNSIGNED _BYTE@8+1', '  (1, 0) g(1, 0):_UNSIGNED _BYTE@9+1',
+  '  (0, 1) g(0, 1):_UNSIGNED _BYTE@10+1', '  (1, 1) g(1, 1):_UNSIGNED _BYTE@11+1',
+  '[s(0 TO 1)] s:STRING * 2@12+4', '  (0) s(0):STRING * 2@12+2', '  (1) s(1):STRING * 2@14+2',
+  '[p(0 TO 1)] p:PointT@16+8', '  [(0)] p(0):PointT@16+4', '    x p(0).x:INTEGER@16+2', '    y p(0).y:INTEGER@18+2',
+  '  [(1)] p(1):PointT@20+4', '    x p(1).x:INTEGER@20+2', '    y p(1).y:INTEGER@22+2',
+]);
+eq('negative bounds', R.layoutType('Neg', at).size, 8);
+eq('array without a size', R.layoutType('NoSize', at).error, 'NoSize: cannot read the array size "()" in "a() AS INTEGER"');
+eq('array with no elements', R.layoutType('Empty', at).error, 'Empty: the array size "(5 TO 1)" has no elements in "a(5 TO 1) AS INTEGER"');
+eq('array too big to show', R.layoutType('Huge', at).error, 'a: the array has more than 10000 elements');
 console.log(fails ? fails + ' FAILED' : 'all passed');

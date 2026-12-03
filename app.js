@@ -1672,9 +1672,12 @@ function watchRow(parent, path, node, depth, resultName) {
     if (text === null) {
       const t = watchType(type);
       const v = node.value;
-      const names = t ? t.fields.map((f) => [f.name, f.type]) : Object.keys(v).map((k) => [k, '']);
+      const names = t ? t.fields.map((f) => [f.name, f.type, !!f.dims]) : Object.keys(v).map((k) => [k, '', false]);
       text = t ? t.name : 'object';
-      kids = () => names.map(([n, t]) => ({ label: '.' + n, type: t, value: v[n] }));
+      // an array field (scores(1 TO 5) AS INTEGER) opens like an array variable
+      kids = () => names.map(([n, t, isArray]) => isArray
+        ? { label: '.' + n, type: t, value: v[n], isArray: true, dims: arrayDims(v[n]), index: [], root: v[n] }
+        : { label: '.' + n, type: t, value: v[n] });
     }
   }
   const open = kids && watchState.open.has(path);
