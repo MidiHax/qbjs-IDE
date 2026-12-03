@@ -74,6 +74,7 @@ Type Variable
     arraySize As Integer
     typeId As Integer
     fixedLen As String ' qbjs+: length expression for STRING * n, or ""
+    dims As String ' qbjs+: bounds of a fixed-size array field in a TYPE, as written ("5", "1 TO 5, 3"), or ""
     suffixed As Integer ' qbjs+: declared with a type suffix (k$, k%), not plain (k, DIM k AS ...)
 End Type
 
@@ -467,6 +468,7 @@ Sub InitTypes
                 If idx > 0 Then typestr = typestr + ", "
                 typestr = typestr + "{ name: '" + typeVars(j).name + "', type: '" + typeVars(j).type + "'"
                 If typeVars(j).fixedLen <> "" Then typestr = typestr + ", len: " + ConvertExpression(typeVars(j).fixedLen, 0)
+                If typeVars(j).dims <> "" Then typestr = typestr + ", dims: [" + FormatArraySize(typeVars(j).dims, 0) + "]" ' qbjs+
                 typestr = typestr + " }"
                 idx = idx + 1
             End If
@@ -2354,14 +2356,24 @@ Function ResolveFieldVar (vname As String, v As Variable)
     Else
         If Not FindVariable(base, v, False) Then Exit Function
     End If
+    v.isArray = False
     For i = 2 To n
+        If v.isArray Then Exit Function ' a field of a whole array (r.a.x)
         typeId = FindTypeId(v.type)
         If typeId < 1 Then Exit Function
+        Dim As String fpart, fname
+        Dim hasIndex As Integer
+        fpart = String.Trim(fparts(i))
+        pidx = InStr(fpart, "(")
+        hasIndex = (pidx > 1)
+        If hasIndex Then fname = String.Trim(Left$(fpart, pidx - 1)) Else fname = fpart
         found = False
         For j = 1 To UBound(typeVars)
-            If typeVars(j).typeId = typeId AndAlso UCase$(typeVars(j).name) = UCase$(String.Trim(fparts(i))) Then
+            If typeVars(j).typeId = typeId AndAlso UCase$(typeVars(j).name) = UCase$(fname) Then
                 v.type = typeVars(j).type
                 v.fixedLen = typeVars(j).fixedLen
+                ' an array field without a subscript is the whole array (UBOUND(r.a))
+                v.isArray = (typeVars(j).dims <> "" And Not hasIndex)
                 found = True
                 Exit For
             End If
@@ -2427,6 +2439,16 @@ Function AssignValue$ (target As String, valueJs As String, lineNumber As Intege
     ElseIf FindTypeId(v.type) > 0 And Not forceSelfConvert Then
         ' (not when building the compiler itself, whose source relies on QBJS's shared records)
         AssignValue = "QB.copyRec(" + valueJs + ")"
+    End If
+End Function
+
+Function InitFieldValue$ (bvar As Variable, lineNumber As Integer)
+    ' qbjs+: initial value of a TYPE field; a fixed-size array field (a(5) AS INTEGER) is an
+    ' array of that many elements, each with the starting value of its type.
+    If bvar.dims <> "" Then
+        InitFieldValue = "QB.initArray([" + FormatArraySize(bvar.dims, lineNumber) + "], " + InitVarValue(bvar, lineNumber) + ")"
+    Else
+        InitFieldValue = InitVarValue(bvar, lineNumber)
     End If
 End Function
 
@@ -3552,11 +3574,12 @@ Sub DeclareTypeVar (parts() As String, typeId As Integer, lineNumber As Integer)
             pstart = InStr(vname, "(")
             If pstart > 0 Then
                 bvar.isArray = True
-                arraySize = ConvertExpression(Mid$(vname, pstart + 1, Len(vname) - pstart - 1), lineNumber)
-                bvar.name = RemoveSuffix(Left$(vname, pstart - 1))
+                bvar.dims = String.Trim(Mid$(vname, pstart + 1, Len(vname) - pstart - 1)) ' qbjs+: fixed-size array field
+                bvar.name = RemoveSuffix(String.Trim(Left$(vname, pstart - 1)))
+                If bvar.dims = "" Then AddError lineNumber, "An array in a TYPE needs its size, as in " + bvar.name + "(10)"
             Else
                 bvar.isArray = False
-                arraySize = ""
+                bvar.dims = ""
                 bvar.name = vname
             End If
             AddVariable bvar, typeVars()
@@ -3564,13 +3587,30 @@ Sub DeclareTypeVar (parts() As String, typeId As Integer, lineNumber As Integer)
 
     Else
         'Handle traditional syntax
-        bvar.name = parts(1)
-        bvar.type = UCase$(parts(3))
-        If bvar.type = "_UNSIGNED" Or bvar.type = "UNSIGNED" Then bvar.type = NormalizeType("_UNSIGNED " + UCase$(parts(4)))
+        ' qbjs+: the name may be a fixed-size array, a(5) or a(1 TO 5, 3), so the AS is looked for
+        If asIdx < 2 Then
+            AddError lineNumber, "Expected: name AS type"
+            Exit Sub
+        End If
+        Dim fname As String
+        fname = String.Trim(Join(parts(), 1, asIdx - 1, " "))
+        pstart = InStr(fname, "(")
+        If pstart > 1 AndAlso Right$(fname, 1) = ")" Then
+            bvar.isArray = True
+            bvar.dims = String.Trim(Mid$(fname, pstart + 1, Len(fname) - pstart - 1))
+            bvar.name = String.Trim(Left$(fname, pstart - 1))
+            If bvar.dims = "" Then AddError lineNumber, "An array in a TYPE needs its size, as in " + bvar.name + "(10)"
+        Else
+            bvar.isArray = False
+            bvar.dims = ""
+            bvar.name = fname
+        End If
+        bvar.type = UCase$(parts(asIdx + 1))
+        If bvar.type = "_UNSIGNED" Or bvar.type = "UNSIGNED" Then bvar.type = NormalizeType("_UNSIGNED " + UCase$(parts(asIdx + 2)))
         bvar.fixedLen = ""
-        If UBound(parts) >= 5 Then
-            If parts(4) = "*" Then bvar.fixedLen = parts(5)
-            If bvar.fixedLen = "" AndAlso parts(4) = "*" AndAlso UBound(parts) >= 6 Then bvar.fixedLen = parts(6)
+        If UBound(parts) >= asIdx + 3 Then
+            If parts(asIdx + 2) = "*" Then bvar.fixedLen = parts(asIdx + 3)
+            If bvar.fixedLen = "" AndAlso parts(asIdx + 2) = "*" AndAlso UBound(parts) >= asIdx + 4 Then bvar.fixedLen = parts(asIdx + 4)
         End If
         AddVariable bvar, typeVars()
     End If
@@ -3871,7 +3911,7 @@ Function InitTypeValue$ (vtype As String, lineNumber As Integer)
             Dim i As Integer
             For i = 1 To UBound(typeVars)
                 If typeId = typeVars(i).typeId Then
-                    value = value + typeVars(i).name + ":" + InitVarValue(typeVars(i), lineNumber) + "," ' qbjs+: STRING * n fields
+                    value = value + typeVars(i).name + ":" + InitFieldValue(typeVars(i), lineNumber) + "," ' qbjs+: STRING * n and array fields
                 End If
             Next i
             value = Left$(value, Len(value) - 1) + "}"
@@ -3897,6 +3937,7 @@ End Function
 Function ConvertExpression$ (ex As String, lineNumber As Integer)
     Dim c As String
     Dim js As String: js = ""
+    Dim As Integer refStart, refEnd ' qbjs+: where the last array reference is in js (see memberRef)
     Dim word As String: word = ""
     Dim bvar As Variable
     Dim m As Method
@@ -4059,7 +4100,9 @@ Function ConvertExpression$ (ex As String, lineNumber As Integer)
                         js = js + fneg + bvar.jsname
                     Else
                         ' This is the case where a dimension is specified in order to retrieve or set a value in the array
+                        refStart = Len(js) + Len(fneg)
                         js = js + fneg + "QB.arrayValue(" + bvar.jsname + ", [" + ConvertExpression(ex2, lineNumber) + "]).value"
+                        refEnd = Len(js)
                     End If
                 ElseIf UCase$(String.Trim(word)) = "LEN" AndAlso ConvertLenOf(ex2, lineNumber) <> "" Then
                     ' qbjs+: byte size of a TYPE variable, or the declared size of a STRING * n
@@ -4074,9 +4117,15 @@ Function ConvertExpression$ (ex As String, lineNumber As Integer)
                         If optionExplicit Or optionExplicitArray Then
                             AddError lineNumber, "Missing function or array [" + word + "]"
                             js = js + fneg + "(" + ConvertExpression(ex2, lineNumber) + ")"
+                        ElseIf memberRef AndAlso Left$(varname, 1) = "." AndAlso refEnd = Len(js) AndAlso refEnd > 0 Then
+                            ' qbjs+: an array field of the array element just converted, team(1).scores(3)
+                            js = Left$(js, refStart) + "QB.arrayValue(" + Mid$(js, refStart + 1) + varname + ", [" + ConvertExpression(ex2, lineNumber) + "]).value"
+                            refEnd = Len(js)
                         ElseIf memberRef Then
                             ' Array stored in an element of an existing variable, don't declare it as a new variable
+                            refStart = Len(js) + Len(fneg)
                             js = js + fneg + "QB.arrayValue(" + varname + ", [" + ConvertExpression(ex2, lineNumber) + "]).value"
+                            refEnd = Len(js)
                         Else
                             ' determine how many dimensions are referenced in ex2
                             ReDim params(0) As String
@@ -5957,6 +6006,7 @@ Sub AddVariable (bvar As Variable, vlist() As Variable)
     nvar.typeId = bvar.typeId
     nvar.fixedLen = bvar.fixedLen
     nvar.suffixed = bvar.suffixed
+    nvar.dims = bvar.dims ' qbjs+
 
     If nvar.jsname = "" Then
         nvar.jsname = VarJSName(nvar.name)
