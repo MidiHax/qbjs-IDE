@@ -3883,9 +3883,50 @@ var QB = new function() {
         if (tvars == undefined) { throw new Error("Unsupported data type for operation: " + type); }
         var size = 0;
         for (var i=0; i < tvars.length; i++) {
-            size += _typeSize(tvars[i].type, tvars[i].len, strict);
+            size += _typeSize(tvars[i].type, tvars[i].len, strict) * _dimsCount(tvars[i].dims);
         }
         return size;
+    }
+
+    // qbjs+: fixed-size arrays in TYPEs (scores(1 TO 5) AS INTEGER). The type map gives such a
+    // field its bounds (dims); in a record it is a QBJS array, stored by GET/PUT as its
+    // elements one after the other, the first subscript changing fastest, as QBasic does.
+    function _dimsCount(dims) {
+        var n = 1;
+        if (dims) {
+            for (var i=0; i < dims.length; i++) { n *= Math.max(0, dims[i].u - dims[i].l + 1); }
+        }
+        return n;
+    }
+
+    // calls fn with each index list of dims, the first subscript changing fastest
+    function _forEachIndex(dims, fn) {
+        if (_dimsCount(dims) == 0) { return; }
+        var idx = dims.map(function(d) { return d.l; });
+        while (true) {
+            fn(idx.slice());
+            var k = 0;
+            while (k < idx.length) {
+                idx[k]++;
+                if (idx[k] <= dims[k].u) { break; }
+                idx[k] = dims[k].l;
+                k++;
+            }
+            if (k == idx.length) { return; }
+        }
+    }
+
+    // the starting value of a variable of the given type, as the compiler gives one
+    function _initValue(type, len) {
+        if (type == "STRING") { return len ? QB.initFixStr(len) : ""; }
+        var tvars = _typeMap[type];
+        if (!tvars) { return 0; }
+        var obj = {};
+        for (var i=0; i < tvars.length; i++) {
+            var v = _initValue(tvars[i].type, tvars[i].len);
+            obj[tvars[i].name] = tvars[i].dims ? QB.initArray(tvars[i].dims, v) : v;
+        }
+        return obj;
     }
 
     // LEN() of a TYPE variable
@@ -4122,6 +4163,16 @@ var QB = new function() {
             for (var i=0; i < tvars.length; i++) {
                 var tname = tvars[i].name;
                 var ttype = tvars[i].type;
+                if (tvars[i].dims) {
+                    // qbjs+: a fixed-size array field, element by element
+                    var arr = QB.initArray(tvars[i].dims, _initValue(ttype, tvars[i].len));
+                    _forEachIndex(tvars[i].dims, function(ai) {
+                        QB.arrayValue(arr, ai).value = _readDataElement(fh, position, ttype, tvars[i].len);
+                        position = fh.offset;
+                    });
+                    resObj[tname] = arr;
+                    continue;
+                }
                 resObj[tname] = _readDataElement(fh, position, ttype, tvars[i].len);
                 position = fh.offset;
             }
@@ -4932,7 +4983,7 @@ var QB = new function() {
     this.assetBase = function() { return _assetBase; };
 
     // qbjs+: the QBJS+ release (README.md says which QBJS it is based on)
-    this.plusVersion = "1.0.0";
+    this.plusVersion = "1.1.0";
 
     this.sub_Fetch = async function(url, fetchRes) {
         var vfs = GX.vfs();

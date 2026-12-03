@@ -2,7 +2,7 @@
 
 QBJS+ runs QBasic and QB64 programs in the browser. It is a fork of [QBJS](https://github.com/boxgaming/qbjs) by boxgaming, with fixes and additions that let more classic QBasic programs run unchanged. It is not the official QBJS.
 
-**Version 1.0.0**, based on QBJS 0.11.6 with upstream `main` merged up to `d0b4ede`.
+**Version 1.1.0**, based on QBJS 0.11.6 with upstream `main` merged up to `d0b4ede`.
 
 * **Write and run programs:** the [QBJS+ IDE](https://github.com/MidiHax/qbjs-IDE) is an editor with a debugger and a virtual file system.
 * **Put a program on any web page:** the embedded player shows only the program's screen. See the [embedding guide](doc/embedding.md) and the [demo](https://midihax.github.io/qbjs-plus/embed/demo.html).
@@ -12,7 +12,7 @@ QBJS+ runs QBasic and QB64 programs in the browser. It is a fork of [QBJS](https
 
 The full list, with details, is in [CHANGES-FROM-QBJS.md](CHANGES-FROM-QBJS.md). In short:
 
-* **Language:** `GOTO`, `GOSUB`, `RETURN`, `ON ... GOTO/GOSUB` and line numbers; `ON ERROR` with `RESUME`, `ERR` and QBasic error numbers; QBasic variable names (`k`, `k$` and `k%` are different variables); `DATA`/`READ` as in QBasic; one-line `IF` as in QBasic; `VIEW PRINT`; `SPC` and `TAB`; `STRING * n`; copying `TYPE` records; `FUNCTION ... AS type`.
+* **Language:** `GOTO`, `GOSUB`, `RETURN`, `ON ... GOTO/GOSUB` and line numbers; `ON ERROR` with `RESUME`, `ERR` and QBasic error numbers; QBasic variable names (`k`, `k$` and `k%` are different variables); `DATA`/`READ` as in QBasic; one-line `IF` as in QBasic; `VIEW PRINT`; `SPC` and `TAB`; `STRING * n`; copying `TYPE` records; fixed-size arrays in `TYPE`s; `FUNCTION ... AS type`.
 * **Files:** `RANDOM` files with `GET`/`PUT` of records, `INPUT #` and `WRITE #` as in QBasic, `RUN "program"`, `COMMAND$`, and file names that ignore case, as in DOS.
 * **For pages and IDEs:** the embedded player (`embed/`), a compile-and-run loop (`runner.js`), debugger hooks, and engine files that load from any folder.
 
