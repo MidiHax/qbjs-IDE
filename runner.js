@@ -62,13 +62,18 @@ var QBRunner = new function() {
         return s;
     }
 
-    // The BASIC line of a run-time error, from the JavaScript line in its stack (0 if unknown)
+    // The BASIC line of a run-time error, from the JavaScript line in its stack (0 if unknown).
+    // An error thrown by an Import library's JavaScript (UT.AssertEquals, FS.ReadFile...) has
+    // _stackDepth: how many frames of the compiled program to skip, so the line is that of the
+    // statement that called the library, not a line inside it.
     function errorLine(error) {
         let line = NaN;
         if (error && error.line) line = error.line - 1;                      // Safari
         const stack = (error && error.stack) || '';
-        let m = stack.match(/<anonymous>:(\d+):\d+/);                         // Chrome / Edge
-        if (!m) m = stack.match(/> AsyncFunction:(\d+):\d+/);                 // Firefox
+        let frames = [...stack.matchAll(/<anonymous>:(\d+):\d+/g)];          // Chrome / Edge
+        if (!frames.length) frames = [...stack.matchAll(/> AsyncFunction:(\d+):\d+/g)]; // Firefox
+        const depth = Math.max(0, Number(error && error._stackDepth) || 0);
+        const m = frames[Math.min(depth, frames.length - 1)];
         if (m) line = Number(m[1]) - 2;                                       // AsyncFunction wraps the body in 2 lines
         if (isNaN(line) || !_compiler) return 0;
         try { return Number(_compiler.getSourceLine(line)) || 0; } catch (e) { return 0; }

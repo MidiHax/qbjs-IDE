@@ -4997,7 +4997,7 @@ var QB = new function() {
     this.assetBase = function() { return _assetBase; };
 
     // qbjs+: the QBJS+ release (README.md says which QBJS it is based on)
-    this.plusVersion = "1.2.0";
+    this.plusVersion = "1.2.1";
 
     this.sub_Fetch = async function(url, fetchRes) {
         var vfs = GX.vfs();
