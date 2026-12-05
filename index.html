@@ -19,7 +19,6 @@
   <div class="app-status">
     <span id="status-led" class="crt-led"></span>
     <span id="status-text" class="crt-label">Ready</span>
-    <span id="file-badge" class="crt-badge" title="Program in the editor">untitled.bas</span>
   </div>
 </header>
 
@@ -62,6 +61,10 @@
 <main class="app-main">
   <!-- Code -->
   <section class="app-panel crt-panel" id="panel-code" role="tabpanel">
+    <div class="app-subbar">
+      <span class="crt-label">Editing:</span>
+      <span id="code-file" class="crt-badge app-file-name" title="The program in the editor">untitled.bas</span>
+    </div>
     <div class="app-code">
       <div id="editor" class="app-editor"></div>
       <aside id="outline" class="app-outline" aria-label="Outline">
@@ -88,6 +91,10 @@
 
   <!-- Include file (tabs opened from the outline) -->
   <section class="app-panel crt-panel" id="panel-include" role="tabpanel" hidden>
+    <div class="app-subbar">
+      <span class="crt-label">Editing:</span>
+      <span id="inc-file" class="crt-badge app-file-name" title="The include file in the editor"></span>
+    </div>
     <div class="app-code">
       <div id="inc-editor" class="app-editor"></div>
     </div>
@@ -96,8 +103,10 @@
   <!-- Output -->
   <section class="app-panel crt-panel" id="panel-output" role="tabpanel" hidden>
     <div class="app-subbar">
-      <span class="crt-label">Screen</span>
+      <span id="run-label" class="crt-label">Not running</span>
+      <span id="run-file" class="crt-badge app-file-name" hidden></span>
       <span class="app-grow"></span>
+      <button type="button" id="btn-restart" class="crt-btn" title="Stop the program if it is running, and run it again from the start" disabled>Restart</button>
       <button type="button" id="btn-fullscreen" class="crt-btn" title="Show the program screen full screen">Full Screen</button>
     </div>
     <div id="gx-container" class="crt-well app-screen" tabindex="0"></div>

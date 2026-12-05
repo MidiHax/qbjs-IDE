@@ -147,6 +147,75 @@ CodeMirror.defineMode("qbjs", function(conf, parserConf) {
       state.currentIndent++;
     }
 
+    // qbjs+: indentation is worked out a line at a time from the statements on it (lineBlocks),
+    // not by counting keywords as they are tokenized, which indented after a single-line
+    // IF x THEN y, EXIT DO, LOOP WHILE and OPEN ... FOR, and un-indented twice for END.
+    // Strings and comments are taken out first. A single-line IF takes the rest of the line.
+    function splitStatements(line) {
+      var parts = [], cur = '', quoted = false;
+      for (var i = 0; i < line.length; i++) {
+        var c = line[i];
+        if (c == '"') { quoted = !quoted; continue; }
+        if (quoted) continue;
+        if (c == "'") break;
+        if (c == ':') { parts.push(cur); cur = ''; continue; }
+        cur += c;
+      }
+      parts.push(cur);
+      var out = [];
+      for (var j = 0; j < parts.length; j++) {
+        var t = parts[j].replace(/^\s+|\s+$/g, '').toUpperCase();
+        if (/^REM(\s|$)/.test(t)) break;
+        if (t) out.push(t);
+      }
+      return out;
+    }
+
+    var blockOpen = /^((STATIC\s+)?(SUB|FUNCTION)\s|TYPE\s+\w+$|FOR\s|WHILE\s|DO$|DO\s)/;
+    var blockClose = /^(NEXT\b|LOOP\b|WEND\b|ENDIF\b|END\s+(IF|SUB|FUNCTION|TYPE)\b)/;
+    var blockMiddle = /^(ELSE\b|ELSEIF\b|CASE\b)/;
+    // metacommands ($IF, $ELSE, $END IF, $NOPREFIX ...) go in column 0 and don't change the depth,
+    // as in QB64 programs; the lines between $IF and $END IF keep the depth around them
+    var metaLine = /^\s*\$/;
+
+    // The line without its comment and with its strings emptied, for spotting a continuation:
+    // a line that ends in " _" goes on on the next line (QB64)
+    function codeOnly(line) {
+      var out = '', quoted = false;
+      for (var i = 0; i < line.length; i++) {
+        var c = line[i];
+        if (c == '"') { quoted = !quoted; out += c; continue; }
+        if (quoted) continue;
+        if (c == "'") break;
+        out += c;
+      }
+      return out.replace(/\s+$/, '');
+    }
+    var continued = /(^|\s)_$/;
+
+    // SELECT CASE is two levels, as in the QB64 IDE: its CASEs one level in, their statements two
+    var selectOpen = /^SELECT\s+CASE\b/, selectClose = /^END\s+SELECT\b/;
+
+    // { back: levels the line's first statement steps back (END x, NEXT, ELSE, CASE ...),
+    //   net: change in depth after the line }
+    function lineBlocks(line) {
+      var st = splitStatements(line), net = 0, back = 0;
+      for (var i = 0; i < st.length; i++) {
+        var t = st[i], b = 0;
+        if (/^IF\b/.test(t)) {
+          if (/\bTHEN$/.test(t)) net++;
+          else break; // IF x THEN y: the rest of the line is part of it
+        }
+        else if (selectClose.test(t)) { net -= 2; b = 2; }
+        else if (selectOpen.test(t)) net += 2;
+        else if (blockClose.test(t)) { net--; b = 1; }
+        else if (blockMiddle.test(t)) b = 1;
+        else if (blockOpen.test(t)) net++;
+        if (i == 0) back = b;
+      }
+      return { back: back, net: net };
+    }
+
     function dedent(_stream, state) {
       state.currentIndent--;
     }
@@ -343,7 +412,6 @@ CodeMirror.defineMode("qbjs", function(conf, parserConf) {
     }
 
     var external = {
-        electricChars:"dDpPtTfFeE ",
         startState: function() {
             return {
               tokenize: tokenBase,
@@ -351,7 +419,10 @@ CodeMirror.defineMode("qbjs", function(conf, parserConf) {
               currentIndent: 0,
               nextLineIndent: 0,
               doInCurrentLine: false,
-              ignoreKeyword: false
+              ignoreKeyword: false,
+              depth: 0,       // qbjs+: block depth after the lines read so far
+              inJs: false,    // qbjs+: inside $IF JAVASCRIPT ... $END IF
+              cont: ''        // qbjs+: a statement continued with " _", so far
 
 
           };
@@ -362,6 +433,22 @@ CodeMirror.defineMode("qbjs", function(conf, parserConf) {
               state.currentIndent += state.nextLineIndent;
               state.nextLineIndent = 0;
               state.doInCurrentLine = 0;
+              // qbjs+: the depth after this line. Native JavaScript in $IF JAVASCRIPT ... $END IF
+              // is left alone.
+              var text = stream.string;
+              if (state.inJs) {
+                if (/^\s*\$END\s*IF\b/i.test(text)) state.inJs = false;
+              } else {
+                if (/^\s*\$IF\s+JAVASCRIPT\b/i.test(text)) state.inJs = true;
+                else if (!metaLine.test(text)) {
+                  var code = codeOnly(text);
+                  if (continued.test(code)) state.cont += code.slice(0, -1) + ' '; // the rest is on the next line
+                  else {
+                    state.depth = Math.max(0, state.depth + lineBlocks(state.cont + code).net);
+                    state.cont = '';
+                  }
+                }
+              }
             }
             var style = tokenLexer(stream, state);
 
@@ -373,11 +460,14 @@ CodeMirror.defineMode("qbjs", function(conf, parserConf) {
         },
 
         indent: function(state, textAfter) {
-            var trueText = textAfter.replace(/^\s+|\s+$/g, '') ;
-            if (trueText.match(closing) || trueText.match(doubleClosing) || trueText.match(middle)) return conf.indentUnit*(state.currentIndent-1);
-            if(state.currentIndent < 0) return 0;
-            return state.currentIndent * conf.indentUnit;
-        }
+            // qbjs+: one level per open block (two for SELECT CASE); a line that closes a block, or is
+            // its ELSE or CASE, steps back to line up with the line that opened it
+            if (metaLine.test(textAfter)) return 0;
+            if (state.inJs || state.cont) return CodeMirror.Pass; // JavaScript, or a continued line: as typed
+            return Math.max(0, state.depth - lineBlocks(textAfter).back) * conf.indentUnit;
+        },
+        // re-indent the line once a word that closes or splits a block has been typed
+        electricInput: /^\s*(end\s*(if|sub|function|select|type)|endif|next|loop|wend|else|elseif|case|\$end\s*if|\$else)$/i
 
     };
     return external;

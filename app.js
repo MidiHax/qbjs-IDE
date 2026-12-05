@@ -497,8 +497,14 @@ function updateTitle() {
   const inc = typeof incActive !== 'undefined' && currentTab === 'include' && incActive;
   const name = inc ? incActive.path : progPath || untitledName;
   const dirty = inc ? incDirty(incActive) : isDirty();
-  $('file-badge').textContent = name + (dirty ? ' *' : '');
-  $('file-badge').title = inc ? 'Include file in the editor' : 'Program in the editor';
+  // the header bars of the Code tab and the include tab name the file each one edits
+  const prog = progPath || untitledName;
+  $('code-file').textContent = prog + (isDirty() ? ' *' : '');
+  $('code-file').title = (progPath ? prog : prog + ' (not saved yet)') + (isDirty() ? ' - has unsaved changes' : '');
+  if (incActive) {
+    $('inc-file').textContent = incActive.path + (incDirty(incActive) ? ' *' : '');
+    $('inc-file').title = incActive.path + ' (include file)' + (incDirty(incActive) ? ' - has unsaved changes' : '');
+  }
   document.title = baseName(name) + (dirty ? ' *' : '') + ' - QBJS+ IDE';
 }
 const saveBuffer = debounce(() => store.set('buffer', { path: progPath, untitledName, text: editor.getValue(), savedText }), 400);
@@ -1427,10 +1433,42 @@ const fontsReady = Promise.all([
 // always true or false: classList.toggle(name, undefined) flips the class instead of removing it
 function isRunning() { return QBRunner.running(); }
 
+// The Output tab's bar names the program that is running, or ran last
+function setRunLabel(state, name) {
+  $('run-label').textContent = state;
+  $('run-file').textContent = name || '';
+  $('run-file').title = name || '';
+  $('run-file').hidden = !name;
+}
+
+// Restart runs the last program again as it was run (Run, Debug or Step). Its text is read
+// again (the editor, or the file for a program run from the Files tab), so a change made since
+// it stopped is included.
+let lastRun = null;  // [source, path, mode] as runProgram was called
+let runDone = null;  // settles when the current run has finished
+
 // mode: "run", "debug" (stop at breakpoints) or "step" (debug, stopping at the first line)
-async function runProgram(source, path, mode = 'run') {
+function runProgram(source, path, mode = 'run') {
   if (isRunning() || ut.run) return;
+  lastRun = [source, path, mode];
+  runDone = runProgramNow(source, path, mode);
+  return runDone;
+}
+
+async function restartProgram() {
+  if (!lastRun || ut.run) return;
+  if (isRunning()) {
+    QBRunner.stop();
+    await runDone;
+  }
+  const [source, path, mode] = lastRun;
+  runProgram(source === undefined ? undefined : readTextFile(path) ?? source, path, mode);
+}
+
+async function runProgramNow(source, path, mode) {
   if (source === undefined) { source = editor.getValue(); path = progPath; }
+  const name = path || untitledName;
+  setRunLabel('Running:', name);
   if (mode !== 'run') startDebug();
   lastRunFailed = false;
   // A program started by RUN "name" is compiled and run by QBRunner too; label is its path,
@@ -1444,6 +1482,7 @@ async function runProgram(source, path, mode = 'run') {
     onCompileMessage: (kind, line, text, file) => addMessage(kind, line, text, file),
     onMessage: programMessage,
     onStart: (js, cwd, label) => {
+      setRunLabel('Running:', label || name); // label: a program started by RUN "name"
       if (debug) debugProgram(js, label || path, cwd, mode === 'step' && !label);
       setTimeout(() => ($('gx-canvas') || $('gx-container')).focus(), 0);
     },
@@ -1464,6 +1503,7 @@ async function runProgram(source, path, mode = 'run') {
       showTab('messages');
     }
   } finally {
+    setRunLabel('Last run:', $('run-file').textContent);
     endDebug();
     updateRunState();
   }
@@ -1477,6 +1517,7 @@ function stopProgram() {
 
 $('btn-run').addEventListener('click', () => runProgram());
 $('btn-stop').addEventListener('click', stopProgram);
+$('btn-restart').addEventListener('click', restartProgram);
 // ---------------------------------------------------------------- debugger
 // Debug (or F8) compiles the program with a hook before each line (see DebugHook in
 // engine/tools/qb2js.bas and QB.dbgHit in qb.js). The program stops at a breakpoint, after Step, or
@@ -1830,6 +1871,7 @@ function updateRunState(force) {
   $('btn-run').disabled = running || testing;
   $('btn-debug').disabled = running || testing;
   $('btn-stop').disabled = !running && !testing;
+  $('btn-restart').disabled = !lastRun || testing || compiling;
   $('btn-continue').disabled = !paused;
   $('btn-step').disabled = !paused;
   $('btn-pause').disabled = !running || paused || compiling;
