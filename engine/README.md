@@ -2,7 +2,7 @@
 
 QBJS+ runs QBasic and QB64 programs in the browser. It is a fork of [QBJS](https://github.com/boxgaming/qbjs) by boxgaming, with fixes and additions that let more classic QBasic programs run unchanged. It is not the official QBJS.
 
-**Version 1.1.0**, based on QBJS 0.11.6 with upstream `main` merged up to `d0b4ede`.
+**Version 1.2.0**, based on QBJS 0.11.6 with upstream `main` merged up to `d0b4ede`.
 
 * **Write and run programs:** the [QBJS+ IDE](https://github.com/MidiHax/qbjs-IDE) is an editor with a debugger and a virtual file system.
 * **Put a program on any web page:** the embedded player shows only the program's screen. See the [embedding guide](doc/embedding.md) and the [demo](https://midihax.github.io/qbjs-plus/embed/demo.html).
@@ -36,7 +36,7 @@ Serve this repository from any web server; there is no build step. A page that k
 </script>
 ```
 
-`QBRunner.run` and its callbacks are described at the top of `runner.js`. The other functions a page or an IDE can call (`QB.setTitleHandler`, `QB.setSourceDecoder`, `QB.setCommand`, `QB.setAssetBase`, the `QB.dbg*` debugger functions and the `GX.vfs()` file system) are listed in [CHANGES-FROM-QBJS.md](CHANGES-FROM-QBJS.md).
+`QBRunner.run` and its callbacks are described at the top of `runner.js`. The other functions a page or an IDE can call (`QB.setTitleHandler`, `QB.setPrintHandler`, `QB.setSourceDecoder`, `QB.setCommand`, `QB.setAssetBase`, the `QB.dbg*` debugger functions and the `GX.vfs()` file system) are listed in [CHANGES-FROM-QBJS.md](CHANGES-FROM-QBJS.md).
 
 To show a program on a page without writing any of this, use the [embedded player](doc/embedding.md).
 
