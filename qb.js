@@ -206,6 +206,8 @@ var QB = new function() {
     var _keyHitBuffer = [];
     var _keyhitmap = {};
     var _lastLimitTime;
+    var _polled = false; // qbjs+: INKEY$ or TIMER was read since the last yield (see autoLimit)
+    var _webFiles = true; // qbjs+: a file missing from the VFS is fetched from the web server (setWebFiles)
     var _lastKey = null;
     var _locX = 0;
     var _lastTextX = 0;
@@ -990,7 +992,11 @@ var QB = new function() {
 
     this.autoLimit = async function() {
         var timeElapsed = new Date() - _lastLimitTime;
-        if (timeElapsed > 1000) { 
+        // qbjs+: a loop that polls INKEY$ or TIMER (a DOS program waiting for a key, or pausing)
+        // gives the browser a turn every 15 ms, so the screen is drawn and keys arrive at once.
+        // Other loops still yield once a second.
+        if (timeElapsed > 1000 || (_polled && timeElapsed >= 15)) {
+            _polled = false;
             _flushAllScreenCache();
             await GX.sleep(1);
             _lastLimitTime = new Date();
@@ -2695,6 +2701,7 @@ var QB = new function() {
 
     this.func_InKey = function() {
         if (_inkeyBuffer.length < 1) {
+            _polled = true; // qbjs+
             return "";
         }
         return _inkeyBuffer.shift();
@@ -2988,8 +2995,9 @@ var QB = new function() {
         return 0;
     }
 
+    // qbjs+: LINE INPUT never prints INPUT's "? ", with a prompt ("text"; or "text",) or without
     this.sub_LineInput = async function(values, preventNewline, addQuestionPrompt, prompt) {
-        await QB.sub_Input(values, preventNewline, addQuestionPrompt, prompt);
+        await QB.sub_Input(values, preventNewline, false, prompt === undefined ? "" : prompt);
     }
 
     this.sub_LineInputFromFile = async function(fh, returnValues) {
@@ -3226,6 +3234,7 @@ var QB = new function() {
     };
 
     async function _downloadFile(path) {
+        if (!_webFiles) { return null; } // qbjs+
         var vfs = GX.vfs();
         var vfsCwd = GX.vfsCwd();
         try {
@@ -4775,6 +4784,7 @@ var QB = new function() {
 
     this.func_Timer = function(accuracy) {
         // TODO: implement optional accuracy
+        _polled = true; // qbjs+
         var midnight = new Date();
         midnight.setHours(0, 0, 0, 0);
         return ((new Date()).getTime() - midnight.getTime()) / 1000;
@@ -4997,7 +5007,14 @@ var QB = new function() {
     this.assetBase = function() { return _assetBase; };
 
     // qbjs+: the QBJS+ release (README.md says which QBJS it is based on)
-    this.plusVersion = "1.2.1";
+    this.plusVersion = "1.3.1";
+
+    // qbjs+: whether a file the program opens that isn't in the VFS is fetched from the web
+    // server, relative to the page (QBJS's way of reaching files hosted next to a program).
+    // The embedded player turns it off: its program's files are its package.
+    this.setWebFiles = function(on) {
+        _webFiles = !!on;
+    };
 
     this.sub_Fetch = async function(url, fetchRes) {
         var vfs = GX.vfs();

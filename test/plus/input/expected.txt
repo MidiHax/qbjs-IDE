@@ -18,3 +18,9 @@ past [last]
 [a, b] 5 -2.5 [][quote] 1  2  3  4 -5 -1 
 == f3
 {.5,-.25,4,"str!",1.25,-7,100000,1E+20}
+== k1 (typing hi at each prompt)
+1>OK [hi]
+2>OK [hi]
+3>OK [hi]
+OK [hi]
+5>? hi
