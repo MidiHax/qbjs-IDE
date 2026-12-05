@@ -150,6 +150,8 @@ code { color: var(--crt-acc-br); }
 .ol-item.active { background: color-mix(in srgb, var(--crt-acc) 14%, transparent); color: var(--crt-acc-lt); }
 .ol-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ol-detail { color: var(--crt-ink-3); }
+.ol-export { flex: none; padding: 0 4px; border: 1px solid currentColor; border-radius: 3px;
+  font-size: 0.8em; color: var(--crt-acc-lt); white-space: nowrap; }
 .ol-line { flex: none; color: var(--crt-ink-3); font-size: 11px; }
 .app-outline-empty { padding: 8px 12px; color: var(--crt-ink-3); }
 

@@ -1219,6 +1219,16 @@ function parseOutline(text) {
   }
   targets.delete('NEXT'); targets.delete('0');
 
+  // names given to EXPORT (QBJS modules): "EXPORT a, b AS alias", alias or '' by upper-case name
+  const exported = new Map();
+  for (const [, t] of stmts) {
+    if (!/^EXPORT\s/i.test(t)) continue;
+    for (const part of splitTopLevel(t.slice(7))) {
+      const e = /^\s*([A-Za-z_][\w.]*[$%&!#~`]*)(?:\s+AS\s+([A-Za-z_]\w*))?\s*$/i.exec(part);
+      if (e) exported.set(e[1].toUpperCase(), e[2] || '');
+    }
+  }
+
   let inProc = null, inType = null;
   for (const [ln, text0] of stmts) {
     let t = text0;
@@ -1262,7 +1272,11 @@ function parseOutline(text) {
       }
     }
   }
-  for (const it of items) delete it.fields;
+  for (const it of items) {
+    delete it.fields;
+    const up = it.name.toUpperCase();
+    if (['sub', 'function', 'const'].includes(it.kind) && exported.has(up)) it.exportAs = exported.get(up) || it.name;
+  }
   return items.sort((a, b) => a.line - b.line);
 }
 
@@ -1308,6 +1322,7 @@ function renderOutline() {
       b.className = 'ol-item';
       b.dataset.line = it.line;
       b.title = `${it.name}${it.detail ? ' ' + it.detail : ''} (line ${it.line})`;
+      if (it.exportAs) b.title += it.exportAs === it.name ? ' - exported' : ` - exported as ${it.exportAs}`;
       const name = document.createElement('span');
       name.className = 'ol-name';
       name.textContent = it.name;
@@ -1320,7 +1335,12 @@ function renderOutline() {
       const line = document.createElement('span');
       line.className = 'ol-line';
       line.textContent = it.line;
-      b.append(name, line);
+      if (it.exportAs) {
+        const x = document.createElement('span');
+        x.className = 'ol-export';
+        x.textContent = it.exportAs === it.name ? 'export' : 'export as ' + it.exportAs;
+        b.append(name, x, line);
+      } else b.append(name, line);
       b.addEventListener('click', () => {
         jumpTo(activeCode(), it.line);
         // on a phone the pane closes, a moment later so that a double-click can still reach it
