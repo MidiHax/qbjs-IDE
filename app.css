@@ -172,6 +172,72 @@ button.w-row .w-val { color: var(--crt-ink-3); }
 .w-row.changed .w-val { color: var(--crt-led); font-weight: 700; }
 .w-more { color: var(--crt-ink-3); font-style: italic; }
 
+/* ---------- unit tests ---------- */
+/* fixed colours: the accent changes with the phosphor, and is green under the green one */
+:root { --ut-pass: #4fdc6a; --ut-fail: var(--crt-danger); --ut-run: var(--crt-led); }
+.app-ut-summary { color: var(--crt-ink-3); font-size: 12px; margin-left: 6px; }
+.app-ut-limit { display: inline-flex; align-items: center; gap: 4px; color: var(--crt-ink-3); font-size: 12px; }
+.app-ut-limit input { width: 56px; height: 26px; }
+.app-ut-filter { width: 160px; height: 26px; }
+.app-ut { flex: 1; min-height: 0; display: flex; }
+.app-ut-tree {
+  flex: none; width: min(380px, 45%); min-height: 0; overflow: auto; padding: 4px 0 10px;
+  background: var(--crt-bg-1); border-right: 1px solid var(--crt-line); font-size: 13px;
+}
+.app-ut-tree:focus { outline: none; }
+.ut-row {
+  display: flex; align-items: center; gap: 6px; min-height: 24px;
+  padding: 0 6px 0 calc(6px + var(--d, 0) * 16px); cursor: pointer; color: var(--crt-ink-2);
+}
+.ut-row:hover { background: var(--crt-bg-2); color: var(--crt-ink); }
+.ut-row[aria-selected="true"] { background: color-mix(in srgb, var(--crt-acc) 16%, transparent); color: var(--crt-acc-lt); }
+.app-ut-tree:focus-visible .ut-row[aria-selected="true"] { outline: 1px solid var(--crt-acc); outline-offset: -1px; }
+.ut-caret { flex: none; width: 10px; color: var(--crt-acc-dim); }
+.ut-row[aria-expanded="true"] .ut-caret::before { content: '\25BE'; }
+.ut-row[aria-expanded="false"] .ut-caret::before { content: '\25B8'; }
+.ut-folder .ut-name { color: var(--crt-acc-br); }
+.ut-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ut-meta { flex: none; color: var(--crt-ink-3); font-size: 11px; }
+.ut-play {
+  flex: none; display: inline-flex; padding: 2px; border: 0; background: none; cursor: pointer;
+  color: var(--crt-acc); visibility: hidden;
+}
+.ut-play svg { width: 13px; height: 13px; }
+.ut-row:hover .ut-play, .ut-row[aria-selected="true"] .ut-play { visibility: visible; }
+.ut-play:hover { color: var(--crt-acc-lt); }
+.ut-icon { flex: none; display: inline-flex; width: 14px; height: 14px; }
+.ut-icon svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+.ut-pass { color: var(--ut-pass); }
+.ut-fail { color: var(--ut-fail); }
+.ut-running { color: var(--ut-run); }
+.ut-running svg { animation: ut-spin 1s linear infinite; }
+.ut-notrun { color: var(--crt-ink-3); }
+@keyframes ut-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ut-running svg { animation: none; } }
+.app-ut-out { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.app-ut-out-head {
+  display: flex; align-items: center; gap: 6px; padding: 6px 12px;
+  background: var(--crt-bg-head); border-bottom: 1px solid var(--crt-shadow); color: var(--crt-ink);
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.app-ut-text {
+  flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 10px 12px;
+  background: var(--crt-bg-well); color: var(--crt-ink); font-family: var(--crt-font-body); font-size: 14px;
+  white-space: pre-wrap; word-break: break-word;
+}
+.app-ut-text.empty { color: var(--crt-ink-3); }
+.app-ut-result { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 6px 12px; border-top: 1px solid var(--crt-line); font-size: 13px; }
+.app-ut-result .ut-res-pass { color: var(--ut-pass); }
+.app-ut-result .ut-res-fail { color: var(--ut-fail); }
+.app-ut-result .ut-res-running { color: var(--ut-run); }
+.app-ut-result .ut-res-notrun { color: var(--crt-ink-3); }
+.ut-ms { margin-left: auto; color: var(--crt-ink-3); }
+@media (max-width: 700px) {
+  .app-ut { flex-direction: column; }
+  .app-ut-tree { width: auto; height: 45%; border-right: 0; border-bottom: 1px solid var(--crt-line); }
+  .app-ut-filter { width: 110px; }
+}
+
 /* ---------- output screen ---------- */
 .app-screen {
   flex: 1; min-height: 0; overflow: auto;

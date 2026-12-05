@@ -29,6 +29,7 @@
     <button type="button" class="crt-btn app-tab" role="tab" data-tab="output" aria-selected="false">Output</button>
     <button type="button" class="crt-btn app-tab" role="tab" data-tab="messages" aria-selected="false">Messages <span id="msg-count" class="app-count" hidden></span></button>
     <button type="button" class="crt-btn app-tab" role="tab" data-tab="files" aria-selected="false">Files</button>
+    <button type="button" class="crt-btn app-tab" role="tab" data-tab="tests" aria-selected="false">Unit Tests <span id="ut-count" class="app-count" hidden></span></button>
     <button type="button" class="crt-btn app-tab" role="tab" data-tab="info" aria-selected="false">Info</button>
     <button type="button" class="crt-btn app-tab" role="tab" data-tab="fileeditor" aria-selected="false" hidden><span id="fileeditor-label"></span></button>
     <button type="button" class="crt-btn app-tab" role="tab" data-tab="records" aria-selected="false" hidden title="Record Editor"><span id="records-label"></span></button>
@@ -147,6 +148,27 @@
       </table>
       <p id="fs-empty" class="app-empty" hidden>This folder is empty. Drop files here, or choose Upload Files from the package menu (the box button).</p>
       <p class="app-note"><span id="fs-where">Files are stored in this browser only.</span> Programs can read and write them with <code>OPEN</code>, <code>PRINT #</code>, <code>INPUT #</code>, <code>KILL</code>, <code>MKDIR</code> and so on.</p>
+    </div>
+  </section>
+
+  <!-- Unit Tests -->
+  <section class="app-panel crt-panel" id="panel-tests" role="tabpanel" hidden>
+    <div class="app-subbar">
+      <button type="button" id="ut-run" class="crt-btn crt-btn-primary" title="Run the tests under the selected row, or every test if none is selected (Enter in the tree)">Run</button>
+      <button type="button" id="ut-run-failed" class="crt-btn" title="Run the tests that failed">Run Failed</button>
+      <button type="button" id="ut-stop" class="crt-btn crt-btn-danger" title="Stop the tests" disabled>Stop</button>
+      <span id="ut-summary" class="app-ut-summary"></span>
+      <span class="app-grow"></span>
+      <label class="app-ut-limit" title="A test that runs longer than this fails (it may be waiting for a key, or in an endless loop)">Time limit <input id="ut-limit" class="crt-field" type="number" min="1" max="120" step="1"> s</label>
+      <input id="ut-filter" class="crt-field app-ut-filter" type="search" placeholder="Filter" aria-label="Filter the tests by name" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="app-ut">
+      <div id="ut-tree" class="app-ut-tree" role="tree" aria-label="Tests" tabindex="0"></div>
+      <div class="app-ut-out" aria-live="polite">
+        <div id="ut-out-head" class="app-ut-out-head"></div>
+        <pre id="ut-out" class="app-ut-text"></pre>
+        <div id="ut-out-result" class="app-ut-result"></div>
+      </div>
     </div>
   </section>
 
@@ -305,6 +327,7 @@
 <script src="engine/qb2js.js"></script>
 <script src="engine/runner.js"></script>
 <script src="records.js"></script>
+<script src="unittests.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

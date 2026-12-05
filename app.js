@@ -418,6 +418,7 @@ function showTab(name) {
   if (name === 'code') { editor.refresh(); }
   if (name === 'fileeditor') { fileEditor.refresh(); }
   if (name === 'files') { renderFiles(); checkFolder(); }
+  if (name === 'tests') { scanTests(); renderTests(); }
   if (name === 'output') resizeScreen();
 }
 for (const b of document.querySelectorAll('.app-tab')) b.addEventListener('click', () => showTab(b.dataset.tab)); // include tabs add their own
@@ -1408,7 +1409,7 @@ function isRunning() { return QBRunner.running(); }
 
 // mode: "run", "debug" (stop at breakpoints) or "step" (debug, stopping at the first line)
 async function runProgram(source, path, mode = 'run') {
-  if (isRunning()) return;
+  if (isRunning() || ut.run) return;
   if (source === undefined) { source = editor.getValue(); path = progPath; }
   if (mode !== 'run') startDebug();
   lastRunFailed = false;
@@ -1449,6 +1450,7 @@ async function runProgram(source, path, mode = 'run') {
 }
 
 function stopProgram() {
+  if (ut.run) { stopTests(); updateRunState(); return; }
   QBRunner.stop();
   updateRunState();
 }
@@ -1797,15 +1799,17 @@ function flashStatus(text) {
 
 let lastState = '';
 function updateRunState(force) {
+  const testing = !!ut.run;
   const running = isRunning();
   const paused = running && QB.dbgPaused();
   const compiling = QBRunner.compiling();
-  const state = compiling ? 'compiling' : paused ? 'paused ' + (debug && debug.where) : running ? 'running' : lastRunFailed ? 'error' : 'ready';
+  const state = testing ? 'testing' : compiling ? 'compiling' : paused ? 'paused ' + (debug && debug.where) : running ? 'running' : lastRunFailed ? 'error' : 'ready';
   if (state === lastState && !force) return;
   lastState = state;
-  $('btn-run').disabled = running;
-  $('btn-debug').disabled = running;
-  $('btn-stop').disabled = !running;
+  updateTestSummary();
+  $('btn-run').disabled = running || testing;
+  $('btn-debug').disabled = running || testing;
+  $('btn-stop').disabled = !running && !testing;
   $('btn-continue').disabled = !paused;
   $('btn-step').disabled = !paused;
   $('btn-pause').disabled = !running || paused || compiling;
@@ -1813,13 +1817,452 @@ function updateRunState(force) {
   editor.setOption('readOnly', running);
   editor.getWrapperElement().classList.toggle('CodeMirror-readonly', running);
   if (statusTimer && !running) return;
-  if (compiling) setStatus('Compiling', 'amber blink');
+  if (testing) setStatus('Running tests', 'amber blink');
+  else if (compiling) setStatus('Compiling', 'amber blink');
   else if (paused) setStatus('Paused at ' + (debug && debug.where || ''), 'amber');
   else if (running) setStatus(debug ? 'Debugging' : 'Running', 'amber blink');
   else if (lastRunFailed) setStatus('Error', 'red');
   else setStatus('Ready');
 }
 setInterval(updateRunState, 150);
+
+// ---------------------------------------------------------------- unit tests
+// The Unit Tests tab: every .tst file in the VFS, with its tests (FUNCTIONs without
+// parameters, see unittests.js), and the result and output of each. The VFS is scanned every
+// 2 seconds while the tab is shown (every 10 otherwise, for the failure count on the tab), so
+// files saved in the IDE, written by programs or changed in a local folder show up; a file
+// whose text changed loses its results. A test file runs as one program (QBRunner.run) with
+// a call to each test inserted where its main module ends; markers sent with _ECHO tell
+// which test is running, and QB.setPrintHandler (onPrint) gives its PRINT output.
+const UT = window.QBUnitTests;
+const ut = {
+  files: new Map(),    // path -> { sig, tests: [{ name, line }], firstProc }
+  results: new Map(),  // utKey -> { state, out, result, error: { line, file } | null, ms }
+  tree: UT.buildTree([]),
+  closed: new Set(),   // ids of folders and files shown closed
+  sel: null,           // id of the selected row
+  run: null,           // the run in progress: { stopped, timedOut, timer }
+  ticks: 0,
+};
+const UT_OUTPUT_LIMIT = 64 * 1024;
+const utKey = (path, name) => path + '\0' + name;
+const utId = (kind, path, name) => kind + ':' + path + (name ? '\0' + name : '');
+const utState = (path, name) => (ut.results.get(utKey(path, name)) || {}).state || 'notrun';
+const utLimit = () => Math.min(120, Math.max(1, Number(store.get('utLimit', 10)) || 10));
+$('ut-limit').value = utLimit();
+$('ut-limit').addEventListener('change', (e) => { store.set('utLimit', Math.min(120, Math.max(1, Math.round(Number(e.target.value)) || 10))); e.target.value = utLimit(); });
+
+function scanTests() {
+  const found = new Map();
+  const walk = (dir, at) => {
+    for (const n of vfs.getChildren(dir)) {
+      const p = at + '/' + n.name;
+      if (n.type === vfs.DIRECTORY) walk(n, p);
+      else if (UT.isTestFile(n.name)) found.set(p, n);
+    }
+  };
+  walk(vfs.rootDirectory(), '');
+  let changed = false;
+  for (const p of [...ut.files.keys()]) if (!found.has(p)) { ut.files.delete(p); forgetTestResults(p); changed = true; }
+  for (const [p, node] of found) {
+    const sig = UT.signature(new Uint8Array(node.data));
+    const old = ut.files.get(p);
+    if (old && old.sig === sig) continue;
+    ut.files.set(p, { sig, ...UT.findTests(parseOutline(bytesToText(node.data))) });
+    if (old) forgetTestResults(p); // the results were for the old text
+    changed = true;
+  }
+  if (changed) { ut.tree = UT.buildTree([...ut.files.keys()]); renderTests(); }
+  updateTestBadge();
+}
+function forgetTestResults(path) {
+  for (const k of [...ut.results.keys()]) if (k.startsWith(path + '\0')) ut.results.delete(k);
+}
+setInterval(() => {
+  ut.ticks++;
+  if (!document.hidden && (currentTab === 'tests' || ut.ticks % 5 === 0)) scanTests();
+}, 2000);
+
+// The visible tree: rows for folders, files and tests that match the filter, with their state
+function testRows() {
+  const q = $('ut-filter').value.trim().toLowerCase();
+  const rows = [];
+  const visit = (node, depth) => {
+    if (node.kind === 'folder') {
+      const id = utId('d', node.path);
+      const kids = [], states = [];
+      for (const c of node.children) {
+        const r = visit(c, depth + 1);
+        if (r) { kids.push(...r.rows); states.push(r.state); }
+      }
+      if (!kids.length && node.path !== '/') return null;
+      const state = UT.rollUp(states);
+      const row = { id, kind: 'folder', path: node.path, name: node.path === '/' ? '/' : node.name, depth, state, open: !ut.closed.has(id), parent: null };
+      return { rows: [row, ...(row.open ? kids : [])], state, row };
+    }
+    const f = ut.files.get(node.path);
+    const id = utId('f', node.path);
+    const nameHit = !q || node.name.toLowerCase().includes(q);
+    const tests = f.tests.filter((t) => nameHit || t.name.toLowerCase().includes(q));
+    if (!tests.length && !(nameHit && !f.tests.length)) return null;
+    const states = tests.map((t) => utState(node.path, t.name));
+    const state = UT.rollUp(states);
+    const row = { id, kind: 'file', path: node.path, name: node.name, depth, state, open: !ut.closed.has(id), count: tests.length,
+      passed: states.filter((s) => s === 'pass').length };
+    const kids = row.open ? tests.map((t, i) => ({ id: utId('t', node.path, t.name), kind: 'test', path: node.path, name: t.name, line: t.line, depth: depth + 1, state: states[i] })) : [];
+    return { rows: [row, ...kids], state };
+  };
+  const top = visit(ut.tree, 0);
+  return top ? top.rows : [];
+}
+
+// the tests under a row (all of them if no row is given), as [{ path, names }], filter applied
+function testTargets(id, onlyFailed = false) {
+  const q = $('ut-filter').value.trim().toLowerCase();
+  const out = [];
+  const [kind, rest] = id ? [id[0], id.slice(2)] : ['d', '/'];
+  const [path, name] = rest.split('\0');
+  const paths = [...ut.files.keys()].sort((a, b) => a.toLowerCase() < b.toLowerCase() ? -1 : 1);
+  for (const p of paths) {
+    if (kind === 'f' || kind === 't' ? p !== path : !(path === '/' || p.startsWith(path + '/'))) continue;
+    const fileHit = !q || baseName(p).toLowerCase().includes(q);
+    const names = ut.files.get(p).tests.map((t) => t.name)
+      .filter((n) => kind === 't' ? n === name : (fileHit || n.toLowerCase().includes(q)))
+      .filter((n) => !onlyFailed || utState(p, n) === 'fail');
+    if (names.length) out.push({ path: p, names });
+  }
+  return out;
+}
+
+const UT_ICONS = {
+  pass: ['passed', '<path d="M3 8.5l3.2 3.2L13 4.8"/>'],
+  fail: ['failed', '<path d="M4 4l8 8M12 4l-8 8"/>'],
+  running: ['running', '<path d="M8 2.5a5.5 5.5 0 1 1-5.5 5.5"/>'],
+  notrun: ['not run', '<circle cx="8" cy="8" r="2" fill="currentColor" stroke="none"/>'],
+};
+function testIcon(state) {
+  const [label, path] = UT_ICONS[state] || UT_ICONS.notrun;
+  const s = document.createElement('span');
+  s.className = 'ut-icon ut-' + state;
+  s.setAttribute('role', 'img');
+  s.setAttribute('aria-label', label);
+  s.title = label;
+  s.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">${path}</svg>`;
+  return s;
+}
+
+function renderTests() {
+  const tree = $('ut-tree');
+  const rows = testRows();
+  const hadFocus = tree.contains(document.activeElement);
+  const scroll = tree.scrollTop;
+  tree.innerHTML = '';
+  if (!ut.files.size) {
+    const msg = document.createElement('div');
+    msg.className = 'app-outline-empty';
+    msg.textContent = 'No test files. A test file is a program whose name ends in .tst; each FUNCTION in it without parameters is a test, which passes when it returns true (non-zero). Its PRINT output is shown here when you select it.';
+    tree.appendChild(msg);
+  }
+  if (ut.sel && !rows.some((r) => r.id === ut.sel)) ut.sel = null;
+  for (const r of rows) {
+    const el = document.createElement('div');
+    el.className = 'ut-row ut-' + r.kind;
+    el.setAttribute('role', 'treeitem');
+    el.setAttribute('aria-level', r.depth + 1);
+    el.setAttribute('aria-selected', String(r.id === ut.sel));
+    if (r.kind !== 'test') el.setAttribute('aria-expanded', String(r.open));
+    el.dataset.id = r.id;
+    el.style.setProperty('--d', r.depth);
+    const caret = document.createElement('span');
+    caret.className = 'ut-caret';
+    const name = document.createElement('span');
+    name.className = 'ut-name';
+    name.textContent = r.name;
+    el.append(caret, testIcon(r.state), name);
+    if (r.kind === 'file') {
+      const meta = document.createElement('span');
+      meta.className = 'ut-meta';
+      meta.textContent = r.count ? `${r.passed}/${r.count}` : 'no tests';
+      el.appendChild(meta);
+    }
+    const play = document.createElement('button');
+    play.type = 'button';
+    play.className = 'ut-play';
+    play.tabIndex = -1;
+    play.title = r.kind === 'test' ? 'Run this test' : 'Run the tests in ' + (r.kind === 'file' ? 'this file' : r.path === '/' ? 'every folder' : 'this folder');
+    play.setAttribute('aria-label', play.title);
+    play.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></svg>';
+    play.addEventListener('click', (e) => { e.stopPropagation(); selectTestRow(r.id); runTests(testTargets(r.id)); });
+    el.appendChild(play);
+    el.addEventListener('click', (e) => {
+      if (r.kind !== 'test' && (e.target === caret || ut.sel === r.id)) toggleTestRow(r.id);
+      selectTestRow(r.id);
+    });
+    el.addEventListener('dblclick', (e) => { if (r.kind !== 'folder' && e.target !== play) openTestSource(r.path, r.line); });
+    tree.appendChild(el);
+  }
+  tree.scrollTop = scroll;
+  if (hadFocus) tree.focus();
+  const sel = tree.querySelector('[aria-selected="true"]');
+  tree.setAttribute('aria-activedescendant', '');
+  if (sel) { sel.id = 'ut-sel'; tree.setAttribute('aria-activedescendant', 'ut-sel'); }
+  updateTestSummary();
+  renderTestOutput();
+}
+
+function selectTestRow(id) {
+  ut.sel = id;
+  for (const el of $('ut-tree').querySelectorAll('.ut-row')) {
+    const on = el.dataset.id === id;
+    el.setAttribute('aria-selected', String(on));
+    if (on) { el.id = 'ut-sel'; el.scrollIntoView({ block: 'nearest' }); } else el.removeAttribute('id');
+  }
+  $('ut-tree').setAttribute('aria-activedescendant', id ? 'ut-sel' : '');
+  renderTestOutput();
+}
+function toggleTestRow(id, open) {
+  if (open === undefined) open = ut.closed.has(id);
+  if (open) ut.closed.delete(id); else ut.closed.add(id);
+  renderTests();
+}
+
+async function openTestSource(path, line) {
+  await openFromFiles(path);
+  if (progPath === normPath(path) && line > 0) jumpTo(editor, line);
+}
+
+// The right-hand pane: a test's output and result, or a summary of the tests under a row
+function renderTestOutput() {
+  const head = $('ut-out-head'), out = $('ut-out'), res = $('ut-out-result');
+  head.innerHTML = ''; out.textContent = ''; res.innerHTML = '';
+  const id = ut.sel;
+  if (!id) {
+    head.textContent = 'Output';
+    out.textContent = ut.files.size ? 'Select a test to see what it printed and why it passed or failed.' : '';
+    out.classList.add('empty');
+    return;
+  }
+  out.classList.remove('empty');
+  const [path, name] = id.slice(2).split('\0');
+  if (id[0] === 't') {
+    const r = ut.results.get(utKey(path, name)) || { state: 'notrun', out: '', result: '' };
+    head.append(testIcon(r.state), document.createTextNode(` ${baseName(path)} › ${name}`));
+    out.textContent = r.out || (r.state === 'notrun' ? '' : '(no output)');
+    if (!r.out) out.classList.add('empty');
+    const text = document.createElement('span');
+    text.className = 'ut-res-' + r.state;
+    text.textContent = r.state === 'notrun' ? (r.result || 'Not run yet.') : r.state === 'running' ? 'Running…' : r.result;
+    res.appendChild(text);
+    if (r.error && r.error.line > 0) {
+      const a = document.createElement('a');
+      a.href = '#';
+      a.textContent = ` (${r.error.file ? r.error.file + ':' : 'line '}${r.error.line})`;
+      a.addEventListener('click', (e) => {
+        e.preventDefault();
+        if (r.error.file) openInclude(r.error.file).then(() => { if (currentTab === 'include') jumpTo(incEditor, r.error.line); });
+        else openTestSource(path, r.error.line);
+      });
+      res.appendChild(a);
+    }
+    if (r.ms !== undefined && r.state !== 'running') {
+      const ms = document.createElement('span');
+      ms.className = 'ut-ms';
+      ms.textContent = r.ms < 1000 ? Math.round(r.ms) + ' ms' : (r.ms / 1000).toFixed(1) + ' s';
+      res.appendChild(ms);
+    }
+    return;
+  }
+  // a file or folder: its counts, and the tests that failed
+  const targets = testTargets(id);
+  let passed = 0, failed = 0, notrun = 0;
+  const lines = [];
+  for (const t of targets) for (const n of t.names) {
+    const r = ut.results.get(utKey(t.path, n));
+    const s = r ? r.state : 'notrun';
+    if (s === 'pass') passed++;
+    else if (s === 'fail') { failed++; lines.push(`✗ ${id[0] === 'f' ? '' : t.path.slice(path === '/' ? 1 : path.length + 1) + ' › '}${n}: ${r.result.replace(/^Failed: /, "")}`); }
+    else notrun++;
+  }
+  head.append(testIcon(UT.rollUp(targets.flatMap((t) => t.names.map((n) => utState(t.path, n))))), document.createTextNode(' ' + (id[0] === 'f' ? baseName(path) : path)));
+  out.textContent = lines.length ? 'Failed:\n' + lines.join('\n') : (passed && !notrun ? 'Every test passed.' : '');
+  if (!lines.length) out.classList.add('empty');
+  res.textContent = `${passed} passed · ${failed} failed · ${notrun} not run`;
+}
+
+function updateTestSummary() {
+  let passed = 0, failed = 0, notrun = 0;
+  for (const [p, f] of ut.files) for (const t of f.tests) {
+    const s = utState(p, t.name);
+    if (s === 'pass') passed++; else if (s === 'fail') failed++; else notrun++;
+  }
+  $('ut-summary').textContent = ut.files.size ? `${passed} passed · ${failed} failed · ${notrun} not run` : '';
+  $('ut-run-failed').disabled = !failed || !!ut.run || isRunning();
+  $('ut-run').disabled = !(passed + failed + notrun) || !!ut.run || isRunning();
+  $('ut-stop').disabled = !ut.run;
+  return failed;
+}
+function updateTestBadge() {
+  const failed = updateTestSummary();
+  const badge = $('ut-count');
+  badge.textContent = failed;
+  badge.hidden = !failed;
+}
+
+// One test's result: state, what it printed (cut short past UT_OUTPUT_LIMIT), result text
+function testResult(path, name) {
+  const k = utKey(path, name);
+  let r = ut.results.get(k);
+  if (!r) { r = { state: 'notrun', out: '', result: '', error: null }; ut.results.set(k, r); }
+  return r;
+}
+function testOutput(r, text) {
+  if (r.out.length >= UT_OUTPUT_LIMIT) return;
+  r.out += text;
+  if (r.out.length >= UT_OUTPUT_LIMIT) r.out = r.out.slice(0, UT_OUTPUT_LIMIT) + '\n… output cut short';
+}
+const refreshTestsSoon = debounce(() => { renderTests(); updateTestBadge(); }, 100);
+
+// targets: [{ path, names }], from testTargets. Files run one after the other.
+async function runTests(targets) {
+  if (!targets.length || ut.run || isRunning()) return;
+  ut.run = { stopped: false, timedOut: false, timer: 0 };
+  for (const t of targets) for (const n of t.names) Object.assign(testResult(t.path, n), { state: 'notrun', out: '', result: 'Waiting to run.', error: null, ms: undefined });
+  renderTests();
+  updateRunState(true);
+  try {
+    for (const t of targets) {
+      if (ut.run.stopped) break;
+      await runTestFile(t.path, t.names);
+    }
+  } finally {
+    clearTimeout(ut.run.timer);
+    const stopped = ut.run.stopped;
+    ut.run = null;
+    for (const t of targets) for (const n of t.names) {
+      const r = testResult(t.path, n);
+      if (r.state === 'notrun' && r.result === 'Waiting to run.') r.result = stopped ? 'Not run: the tests were stopped.' : 'Not run yet.';
+    }
+    renderTests();
+    updateTestBadge();
+    updateRunState(true);
+  }
+}
+
+async function runTestFile(path, names) {
+  let pending = names.slice();
+  while (pending.length && ut.run && !ut.run.stopped) {
+    const f = ut.files.get(path);
+    const text = readTextFile(path);
+    if (!f || text === null) return;
+    const h = UT.buildHarness(text, pending, f.firstProc);
+    const compileErrors = [];
+    let cur = null, t0 = 0;
+    // END in a test, the time limit and Stop halt the runtime: the test returns at once, and
+    // so does every test after it, so markers after a halt are ignored and the test running
+    // when it came stays the current one (failed below, the rest run again)
+    let halted = false;
+    const done = new Set();
+    const arm = () => {
+      clearTimeout(ut.run.timer);
+      ut.run.timer = setTimeout(() => { if (ut.run) { ut.run.timedOut = true; QBRunner.stop(); } }, utLimit() * 1000);
+    };
+    const begin = (name) => {
+      cur = name; t0 = performance.now();
+      Object.assign(testResult(path, name), { state: 'running', out: '', result: '', error: null, ms: undefined });
+      arm();
+      refreshTestsSoon();
+    };
+    const end = (name, value) => {
+      clearTimeout(ut.run.timer);
+      const ok = !isNaN(value) && value !== 0;
+      Object.assign(testResult(path, name), { state: ok ? 'pass' : 'fail', ms: performance.now() - t0,
+        result: (ok ? 'Passed: returned ' : 'Failed: returned ') + value + (value === -1 ? ' (true)' : value === 0 ? ' (false)' : '') });
+      done.add(name); cur = null;
+      refreshTestsSoon();
+    };
+    const result = await QBRunner.run({
+      source: h.source, path,
+      ready: fontsReady,
+      onCompileMessage: (kind, line, msg, file) => { if (kind === 'error') compileErrors.push({ line: file ? line : UT.mapLine(line, h), file, msg }); },
+      onMessage: (kind, msg) => {
+        const m = UT.parseMarker(msg);
+        if (m) {
+          if (halted || QB.halted()) { halted = true; return; }
+          if (m.kind === 'begin') begin(m.name); else end(m.name, m.value);
+          return;
+        }
+        if (!cur) return;
+        const r = testResult(path, cur);
+        if (r.out && !r.out.endsWith('\n')) testOutput(r, '\n');
+        testOutput(r, `[${(MSG_KINDS[kind] || MSG_KINDS.echo)[0]}] ${msg}\n`);
+        refreshTestsSoon();
+      },
+      onPrint: (msg) => { if (cur) { testOutput(testResult(path, cur), msg); refreshTestsSoon(); } },
+    });
+    clearTimeout(ut.run.timer);
+    const errorAt = result.reason === 'error' ? { line: result.file ? result.line : UT.mapLine(result.line, h), file: result.file } : null;
+    if (result.reason === 'compile-error') {
+      const e = compileErrors[0] || { line: 0, file: '', msg: 'The file does not compile.' };
+      for (const n of pending) Object.assign(testResult(path, n), { state: 'fail', result: 'Failed: the file does not compile: ' + e.msg, error: e.line ? { line: e.line, file: e.file } : null });
+      return;
+    }
+    if (cur) {
+      // the test didn't return: an error, END, the time limit, or Stop
+      const r = testResult(path, cur);
+      r.ms = performance.now() - t0;
+      if (ut.run.stopped) Object.assign(r, { state: 'notrun', result: 'Stopped while running.' });
+      else if (ut.run.timedOut) Object.assign(r, { state: 'fail', result: `Failed: still running after the time limit (${utLimit()} s). Is it waiting for a key, or in an endless loop?` });
+      else if (errorAt) Object.assign(r, { state: 'fail', result: 'Failed: ' + result.message, error: errorAt.line ? errorAt : null });
+      else Object.assign(r, { state: 'fail', result: 'Failed: the program ended inside the test (END, SYSTEM or STOP).' });
+      done.add(cur);
+      ut.run.timedOut = false;
+      pending = pending.filter((n) => !done.has(n));
+      continue; // the rest of the file's tests, in a new run
+    }
+    pending = pending.filter((n) => !done.has(n));
+    if (pending.length && !ut.run.stopped) {
+      // no test was running: the file's own module-level code ended the program
+      const why = errorAt ? 'Failed: the file\'s module-level code failed before this test ran: ' + result.message
+        : 'Failed: the program ended before this test ran. Does the file\'s module-level code end with END or SYSTEM?';
+      for (const n of pending) Object.assign(testResult(path, n), { state: 'fail', result: why, error: errorAt && errorAt.line ? errorAt : null });
+    }
+    return;
+  }
+}
+
+function stopTests() {
+  if (!ut.run) return;
+  ut.run.stopped = true;
+  QBRunner.stop();
+}
+
+$('ut-run').addEventListener('click', () => runTests(testTargets(ut.sel)));
+$('ut-run-failed').addEventListener('click', () => runTests(testTargets(null, true)));
+$('ut-stop').addEventListener('click', stopTests);
+$('ut-filter').addEventListener('input', debounce(renderTests, 150));
+$('ut-tree').addEventListener('keydown', (e) => {
+  const rows = [...$('ut-tree').querySelectorAll('.ut-row')];
+  if (!rows.length) return;
+  const i = rows.findIndex((el) => el.dataset.id === ut.sel);
+  const row = rows[i];
+  const id = row && row.dataset.id;
+  const expandable = row && row.hasAttribute('aria-expanded');
+  const open = expandable && row.getAttribute('aria-expanded') === 'true';
+  let to = -1;
+  if (e.key === 'ArrowDown') to = Math.min(rows.length - 1, i + 1);
+  else if (e.key === 'ArrowUp') to = Math.max(0, i - 1);
+  else if (e.key === 'Home') to = 0;
+  else if (e.key === 'End') to = rows.length - 1;
+  else if (e.key === 'ArrowRight' && row) { if (expandable && !open) toggleTestRow(id, true); else if (open) to = i + 1; }
+  else if (e.key === 'ArrowLeft' && row) {
+    if (open) toggleTestRow(id, false);
+    else { const d = Number(row.getAttribute('aria-level')); for (let j = i - 1; j >= 0; j--) if (Number(rows[j].getAttribute('aria-level')) < d) { to = j; break; } }
+  }
+  else if (e.key === 'Enter') runTests(testTargets(ut.sel));
+  else return;
+  e.preventDefault();
+  if (to >= 0) selectTestRow(rows[to].dataset.id);
+});
 
 // ---------------------------------------------------------------- keyboard shortcuts
 addEventListener('keydown', (e) => {
