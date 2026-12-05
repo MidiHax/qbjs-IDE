@@ -19,6 +19,8 @@
  *     onCompiled(js, label),                  after each compile, errors or not
  *     onCompileMessage(kind, line, text, file),  compiler errors ('error') and warnings ('warn')
  *     onMessage(kind, text, line, file, label),  what the program writes with _ECHO, _LOG...
+ *     onPrint(text, label),                   the text PRINT and INPUT put on the screen, in
+ *                                             pieces, with "\n" at each new line
  *     onStart(js, cwd, label),                just before a compiled program starts
  *   });
  *
@@ -94,6 +96,7 @@ var QBRunner = new function() {
                 GX.reset();
                 const runLabel = label;
                 QB.setMessageHandler((kind, text, line, file) => call('onMessage', kind, text, line, file, runLabel));
+                QB.setPrintHandler(opts.onPrint ? (text) => opts.onPrint(text, runLabel) : null);
                 QB.start();
                 QB.setCommand(opts.args || '', path);
                 // $INCLUDE files are looked up from the program's folder, not from whatever

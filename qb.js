@@ -728,6 +728,15 @@ var QB = new function() {
     function _sendMessage(kind, msg, line, file) {
         if (_messageHandler) { _messageHandler(kind, String(msg), line || 0, file || ""); }
     }
+    // qbjs+: PRINT's text also goes to the handler set with QB.setPrintHandler(fn), as the
+    // screen gets it: numbers with their spaces, SPC, TAB and the comma's zones as spaces,
+    // and "\n" at each new line (not where a long line wraps). A test runner uses it to
+    // collect a program's output. PRINT # is not reported.
+    var _printHandler = null;
+    this.setPrintHandler = function(fn) { _printHandler = fn || null; };
+    function _sendPrint(text) {
+        if (_printHandler && text !== "") { _printHandler(text); }
+    }
     this.sub__Echo = function(msg, line, file) {
         _assertParam(msg);
         console.log(msg);
@@ -2563,8 +2572,10 @@ var QB = new function() {
         _inputMode = false;
         toggleCursor(true);
 
-
+        // qbjs+: the typed text, for QB.setPrintHandler (the prompt went through sub_Print)
+        _sendPrint(str);
         if (!preventNewline) {
+            _sendPrint("\n");
             _locX = 0;
             _lastTextX = 0;
             await _newLine(); // qbjs+: VIEW PRINT
@@ -3504,6 +3515,7 @@ var QB = new function() {
             }
             else if (args[ai] == QB.COLUMN_ADVANCE) {
                 // advance to the next column offset
+                _sendPrint(" ".repeat(14 - _locX % 14));
                 _locX += 14 - _locX % 14;
                 x = _locX * QB.func__FontWidth(8);
             }
@@ -3520,6 +3532,7 @@ var QB = new function() {
                     }
                     str = str + " "; //a space is added to the end numbers when printing
                 }
+                _sendPrint(String(str));
                 var lines = String(str).split("\n");
                 for (var i=0; i < lines.length; i++) {
                     var f = _fonts[_font];
@@ -3566,6 +3579,7 @@ var QB = new function() {
         _lastTextX = x;
 
         if (!preventNewline) {
+            _sendPrint("\n");
             _locX = 0;
             _lastTextX = 0;
             await _newLine(); // qbjs+: VIEW PRINT
@@ -4983,7 +4997,7 @@ var QB = new function() {
     this.assetBase = function() { return _assetBase; };
 
     // qbjs+: the QBJS+ release (README.md says which QBJS it is based on)
-    this.plusVersion = "1.1.0";
+    this.plusVersion = "1.2.0";
 
     this.sub_Fetch = async function(url, fetchRes) {
         var vfs = GX.vfs();
