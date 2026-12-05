@@ -15,6 +15,8 @@
  *                        character per byte, as the QBJS+ IDE stores files.
  *     args,              optional: COMMAND$ (the arguments, as typed after the program name)
  *     onTitle(text),     optional: _TITLE calls this instead of renaming the page
+ *     webFiles,          optional: false keeps OPEN, _FILEEXISTS and the like from fetching a
+ *                        file that isn't in the VFS from the web server (default true)
  *     onCompile(label),                       before each compile
  *     onCompiled(js, label),                  after each compile, errors or not
  *     onCompileMessage(kind, line, text, file),  compiler errors ('error') and warnings ('warn')
@@ -41,6 +43,7 @@ var QBRunner = new function() {
     let _compiler = null;
     let _compiling = false;
     let _stopRequested = false; // stop() while compiling: QB.start() clears QB's halt flag
+    let _stopCalled = false;    // stop() during this run: errors on the way out are part of stopping
 
     // A program's relative paths start from its own folder, or the root when it is untitled
     function programFolder(path) {
@@ -88,8 +91,10 @@ var QBRunner = new function() {
         // set before the first await, so running() is true as soon as run() is called
         _compiling = true;
         _stopRequested = false;
+        _stopCalled = false;
         QB.setSourceDecoder(opts.decodeSource || null);
         QB.setTitleHandler(opts.onTitle || null);
+        QB.setWebFiles(opts.webFiles !== false);
 
         let runCwd = null;
         let label = '';
@@ -148,8 +153,11 @@ var QBRunner = new function() {
                 }
             }
         } catch (error) {
-            console.error(error);
             QB.halt(); GX.sceneStop();
+            // Stopped: the program may throw on its way out (a FUNCTION cut short returns no
+            // value, and its caller then fails), which is part of stopping, not an error.
+            if (_stopCalled) return { reason: 'stop' };
+            console.error(error);
             return {
                 reason: 'error', error,
                 line: errorLine(error),
@@ -162,6 +170,7 @@ var QBRunner = new function() {
     }
 
     function stop() {
+        _stopCalled = true;
         // While compiling, only note it: the compiler runs on the QB runtime too, and halting
         // QB would cut the compile short. run() stops before starting the program.
         if (_compiling) { _stopRequested = true; return; }

@@ -4691,12 +4691,38 @@ Function NormalizeImportPath (sourceUrl, parentModule)
     NormalizeImportPath = sourceUrl
 End Function
 
+Function TabsToSpaces$ (s As String)
+    ' qbjs+: a tab outside quotes becomes a space, so a line indented with tabs is read like
+    ' one indented with spaces. The compiler finds a statement's first word with LTrim$ and
+    ' String.Trim, which in the browser's runtime (qb.js) remove spaces only, as in QBasic, so
+    ' a tab-indented IF or FOR was not recognized there (the command-line compiler's runtime
+    ' trims tabs too, which hid it).
+    If InStr(s, Chr$(9)) = 0 Then
+        TabsToSpaces = s
+        Exit Function
+    End If
+    Dim As Integer i, inQuote
+    Dim As String c, r
+    inQuote = False
+    r = ""
+    For i = 1 To Len(s)
+        c = Mid$(s, i, 1)
+        If c = Chr$(34) Then inQuote = Not inQuote
+        If c = Chr$(9) And Not inQuote Then c = " "
+        r = r + c
+    Next i
+    TabsToSpaces = r
+End Function
+
 Sub ReadLinesFromText (sourceText As String)
     ReDim As String sourceLines(0)
     Dim rawJS
     Dim lcount As Integer
     Dim i As Integer
     lcount = Split(sourceText, LF, sourceLines())
+    For i = 1 To lcount ' qbjs+: a tab outside quotes reads as a space (see TabsToSpaces)
+        sourceLines(i) = TabsToSpaces(sourceLines(i))
+    Next i
     FindReferencedLabels sourceLines() ' qbjs+
     For i = 1 To lcount
         Dim fline As String

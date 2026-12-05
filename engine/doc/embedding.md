@@ -100,6 +100,9 @@ what `COMMAND$` returns (the `args` attribute replaces it).
 Limits: 5000 files and 50 MB unpacked. File names are cleaned, so a zip can't write outside
 its own folder.
 
+The program's files are the package's, and the ones it writes: opening a file that isn't
+there doesn't fetch it from the web server, as QBJS does in its IDE.
+
 ### A program with a package of files
 
 The program and its files can come separately: the program inline (or a `.bas` in `src`), and

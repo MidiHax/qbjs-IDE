@@ -361,6 +361,7 @@ async function run() {
     source, path,
     ready: fontsReady,
     decodeSource: sourceText,
+    webFiles: false,   // the program's files are its package: a missing one isn't fetched from the engine's site
     args,
     onTitle: (title) => { post('title', { title }); setBarTitle(title); },
     onCompileMessage: (kind, line, text, file) => {
