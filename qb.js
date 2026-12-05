@@ -1262,9 +1262,110 @@ var QB = new function() {
         if (_printMode != QB._ONLYBACKGROUND) {
             // Draw the string
             ctx.fillStyle = _fgColor.rgba();
-            ctx.fillText(s, x, y + fheight - f.offset);
+            _drawText(ctx, s, x, y + fheight - f.offset, f);
         }
     };
+
+    // qbjs+: sharp text in the built-in fonts. fillText smooths the edges of dosvga's glyphs
+    // (an 8-pixel cell comes out about 10 pixels wide, with dim columns either side), which
+    // the canvas then shows as a blur. dosvga and dosvga8 are pixel fonts, so each glyph is
+    // read back as the font's own pixels: drawn 8 times larger, where smoothing doesn't
+    // matter, and sampled at the middle of each 8x8 block. A line of text is then built from
+    // those pixels in the text colour and drawn in one go, so the screen holds only the
+    // colours printed (and POINT on a letter's edge gives the real colour). Other fonts
+    // (_LOADFONT) still use fillText.
+    var GLYPH_ZOOM = 8;
+    var _glyphFonts = {}; // font -> { w, h, ascent, glyphs: { ch -> Uint8Array of w*h, or null } }, or null
+    var _lineCanvas = null, _lineCtx = null, _lineImg = null;
+    var _lastColour = null, _lastRGBA = null;
+    function _glyphFont(f) {
+        var key = f.size + " " + f.name;
+        if (_glyphFonts[key] !== undefined) { return _glyphFonts[key]; }
+        var z = GLYPH_ZOOM;
+        var big = document.createElement("canvas");
+        var bctx = big.getContext("2d", { willReadFrequently: true });
+        var font = (parseFloat(f.size) * z) + "px " + f.name;
+        bctx.font = font;
+        var tm = bctx.measureText("A");
+        var w = Math.round(tm.width / z);
+        var ascent = Math.round(tm.fontBoundingBoxAscent / z);
+        var h = ascent + Math.round(tm.fontBoundingBoxDescent / z);
+        if (w != f.width || !(h > 0)) { _glyphFonts[key] = null; return null; }
+        big.width = w * z; big.height = h * z;
+        _glyphFonts[key] = { font: font, w: w, h: h, ascent: ascent, big: big, bctx: bctx, glyphs: {} };
+        return _glyphFonts[key];
+    }
+    // The glyph's pixels (1 = ink), read on first use; null if the font lacks it (another
+    // font would draw it, at another width)
+    function _glyphBits(gf, ch) {
+        var bits = gf.glyphs[ch];
+        if (bits !== undefined) { return bits; }
+        var z = GLYPH_ZOOM, bctx = gf.bctx;
+        bctx.font = gf.font;
+        if (Math.round(bctx.measureText(ch).width / z) != gf.w) { gf.glyphs[ch] = null; return null; }
+        bctx.clearRect(0, 0, gf.big.width, gf.big.height);
+        bctx.fillStyle = "#fff";
+        bctx.fillText(ch, 0, gf.ascent * z);
+        var src = bctx.getImageData(0, 0, gf.big.width, gf.big.height).data;
+        bits = new Uint8Array(gf.w * gf.h);
+        for (var gy = 0; gy < gf.h; gy++) {
+            for (var gx = 0; gx < gf.w; gx++) {
+                bits[gy * gf.w + gx] = src[((gy * z + z / 2) * gf.big.width + gx * z + z / 2) * 4 + 3] >= 128 ? 1 : 0;
+            }
+        }
+        gf.glyphs[ch] = bits;
+        return bits;
+    }
+    // ctx.fillStyle as [r, g, b, a 0-255]: the canvas gives "#rrggbb" or "rgba(r, g, b, a)"
+    function _styleRGBA(style) {
+        if (style === _lastColour) { return _lastRGBA; }
+        var rgba = null, m;
+        if (typeof style == "string" && style[0] == "#" && style.length == 7) {
+            rgba = [parseInt(style.substr(1, 2), 16), parseInt(style.substr(3, 2), 16), parseInt(style.substr(5, 2), 16), 255];
+        }
+        else if (typeof style == "string" && (m = /^rgba?\(([^)]*)\)$/.exec(style))) {
+            var p = m[1].split(",");
+            rgba = [Number(p[0]), Number(p[1]), Number(p[2]), p.length > 3 ? Math.round(Number(p[3]) * 255) : 255];
+        }
+        _lastColour = style; _lastRGBA = rgba;
+        return rgba;
+    }
+    // Draws s with its baseline at y, in ctx.fillStyle, as fillText(s, x, y) would
+    function _drawText(ctx, s, x, y, f) {
+        if (!s) { return; }
+        var gf =(f.name == "dosvga" || f.name == "dosvga8") && f.monospace && typeof document != "undefined" &&
+            document.fonts && document.fonts.check(f.size + " " + f.name) ? _glyphFont(f) : null;
+        var rgba = gf ? _styleRGBA(ctx.fillStyle) : null;
+        if (!rgba) { ctx.fillText(s, x, y); return; }
+        var w = gf.w, h = gf.h, lineW = s.length * w;
+        if (!_lineCanvas || _lineCanvas.width < lineW || _lineCanvas.height < h) {
+            _lineCanvas = document.createElement("canvas");
+            _lineCanvas.width = Math.max(lineW, 640, _lineCanvas ? _lineCanvas.width : 0);
+            _lineCanvas.height = Math.max(h, 16);
+            _lineCtx = _lineCanvas.getContext("2d");
+            _lineImg = null;
+        }
+        if (!_lineImg || _lineImg.width != lineW || _lineImg.height != h) { _lineImg = _lineCtx.createImageData(lineW, h); }
+        var d = _lineImg.data, r = rgba[0], g = rgba[1], b = rgba[2], al = rgba[3];
+        var missing = null;
+        for (var i = 0; i < s.length; i++) {
+            var ch = s[i];
+            var bits = ch == " " ? null : _glyphBits(gf, ch);
+            if (!bits && ch != " ") { (missing || (missing = [])).push(i); }
+            for (var gy = 0; gy < h; gy++) {
+                var o = (gy * lineW + i * w) * 4, row = gy * w;
+                for (var gx = 0; gx < w; gx++, o += 4) {
+                    if (bits && bits[row + gx]) { d[o] = r; d[o + 1] = g; d[o + 2] = b; d[o + 3] = al; }
+                    else { d[o + 3] = 0; }
+                }
+            }
+        }
+        _lineCtx.putImageData(_lineImg, 0, 0);
+        ctx.drawImage(_lineCanvas, 0, 0, lineW, h, x, y - gf.ascent, lineW, h);
+        if (missing) { // characters the font lacks: fillText, as before
+            for (var k = 0; k < missing.length; k++) { ctx.fillText(s[missing[k]], x + missing[k] * w, y); }
+        }
+    }
 
     this.func__PrintWidth = function(s) {
         _assertParam(s);
@@ -3568,7 +3669,7 @@ var QB = new function() {
                         }
                         if (_printMode != QB._ONLYBACKGROUND) {
                             ctx.fillStyle = _fgColor.rgba();
-                            ctx.fillText(subline, x, (y + QB.func__FontHeight() - f.offset));
+                            _drawText(ctx, subline, x, (y + QB.func__FontHeight() - f.offset), f);
                             _setScreenText(subline);
                         }
                         x += tm.width;
@@ -5007,7 +5108,7 @@ var QB = new function() {
     this.assetBase = function() { return _assetBase; };
 
     // qbjs+: the QBJS+ release (README.md says which QBJS it is based on)
-    this.plusVersion = "1.3.1";
+    this.plusVersion = "1.3.2";
 
     // qbjs+: whether a file the program opens that isn't in the VFS is fetched from the web
     // server, relative to the page (QBJS's way of reaching files hosted next to a program).

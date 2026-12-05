@@ -7,4 +7,6 @@ PRINT tests
 * `DECLARE SUB Show (a$)`, which is accepted without a warning;
 * `"Zorag"q$` and `"a" b$ "c"; x "d"`, which QBasic reads as if `;` were between the items.
 
+`p2.bas` checks that text is drawn in the font's own pixels: it prints `H` and reads it back with `POINT`, as `#` (the text colour), `.` (the background) or `?` (any other colour). It should show the VGA 8×16 `H` with no `?`: before QBJS+ 1.3.2 the letter's edges were smoothed into in-between colours.
+
 `expected.txt` describes the expected screen and file output. The file lines come from QB64; the screen lines follow QBasic's rules (see the note there). Run the program on the Code tab and compare the Output screen with it.
