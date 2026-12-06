@@ -83,6 +83,13 @@ Type Label
     index As Integer
 End Type
 
+Type CommonVar ' qbjs+: a COMMON variable, as first declared in any module
+    key As String
+    type As String
+    isArray As Integer
+    where As String
+End Type
+
 Type Container
     mode As Integer
     type As String
@@ -118,6 +125,7 @@ ReDim Shared As Method exportMethods(0)
 ReDim Shared As String dataArray(0)
 ReDim Shared As Label dataLabels(0)
 ReDim Shared As Integer includeOnceMap()
+ReDim Shared As CommonVar commonVars(0) ' qbjs+: the COMMON variables of the program and its modules
 Dim Shared As String jsReservedWords(55)
 Dim Shared modLevel As Integer
 Dim Shared As String currentMethod
@@ -162,6 +170,9 @@ Sub QBToJS (source As String, sourceType As Integer, moduleName As String)
     ReDim As Module moduleMap()
     ReDim As Integer includeOnceMap()
     ReDim As CodeLine warnings(0)
+    ' qbjs+: COMMON variables live in one object that the program and every module it imports
+    ' share (see RegisterCommonVar)
+    ReDim As CommonVar commonVars(0)
     RegisterImports source
 
     Dim i As Integer
@@ -1826,7 +1837,7 @@ Function DebugVarList$ (vlist() As Variable)
     For i = 1 To UBound(vlist)
         j = vlist(i).jsname
         If j = "" Then j = vlist(i).name
-        If Not vlist(i).isConst AndAlso vlist(i).type <> "CONST" AndAlso InStr(j, ".") = 0 AndAlso _
+        If Not vlist(i).isConst AndAlso vlist(i).type <> "CONST" AndAlso (InStr(j, ".") = 0 OrElse IsCommonJSName(j)) AndAlso _
            vlist(i).type <> "SUB" AndAlso vlist(i).type <> "FUNCTION" AndAlso j <> "" Then
             If r <> "[" Then r = r + ", "
             r = r + "{ n: " + JSStringLiteral(SpelledName(vlist(i))) + ", j: " + JSStringLiteral(j) + ", t: " + JSStringLiteral(vlist(i).type)
@@ -3626,6 +3637,7 @@ Function DeclareVar$ (parts() As String, lineNumber As Integer)
     Dim isShared As Integer: isShared = False
     Dim isArray As Integer: isArray = False
     Dim isStatic As Integer: isStatic = False
+    Dim isCommon As Integer: isCommon = False
     Dim arraySize As String
     Dim pstart As Integer
     Dim bvar As Variable
@@ -3652,6 +3664,23 @@ Function DeclareVar$ (parts() As String, lineNumber As Integer)
             Exit Function
         Else
             isShared = True
+        End If
+    ElseIf UCase$(parts(1)) = "COMMON" Then
+        ' qbjs+: COMMON [SHARED] variables are shared by the program and its modules
+        If currentMethod <> "" Then
+            AddError lineNumber, "COMMON must be outside a SUB/FUNCTION"
+            DeclareVar = ""
+            Exit Function
+        End If
+        isCommon = True
+        Dim cfirst As String
+        cfirst = ""
+        If UBound(parts) > 1 Then cfirst = UCase$(parts(2))
+        If cfirst = "SHARED" AndAlso UBound(parts) > 2 Then cfirst = UCase$(parts(3))
+        If Left$(cfirst, 1) = "/" Then
+            AddError lineNumber, "Named COMMON blocks (COMMON /name/) are not supported"
+            DeclareVar = ""
+            Exit Function
         End If
     End If
 
@@ -3704,7 +3733,7 @@ Function DeclareVar$ (parts() As String, lineNumber As Integer)
                 bvar.name = vname
             End If
 
-            js = RegisterVar(bvar, js, isGlobal, isStatic, bPreserve, arraySize, lineNumber)
+            js = RegisterVar(bvar, js, isGlobal, isStatic, bPreserve, arraySize, lineNumber, isCommon)
         Next i
 
 
@@ -3765,7 +3794,7 @@ Function DeclareVar$ (parts() As String, lineNumber As Integer)
                 arraySize = ""
             End If
 
-            js = RegisterVar(bvar, js, isGlobal, isStatic, bPreserve, arraySize, lineNumber)
+            js = RegisterVar(bvar, js, isGlobal, isStatic, bPreserve, arraySize, lineNumber, isCommon)
         Next i
     End If
 
@@ -3779,13 +3808,26 @@ Function DeclareVar$ (parts() As String, lineNumber As Integer)
     End If
 End Function
 
-Function RegisterVar$ (bvar As Variable, js As String, isGlobal As Integer, isStatic As Integer, bPreserve As String, arraySize As String, lineNumber As Integer)
+Function RegisterVar$ (bvar As Variable, js As String, isGlobal As Integer, isStatic As Integer, bPreserve As String, arraySize As String, lineNumber As Integer, isCommon As Integer)
     Dim findVar As Variable
     Dim varExists As Integer
 
     bvar.type = NormalizeType(bvar.type)
+    If isCommon Then
+        RegisterVar = RegisterCommonVar(bvar, js, isGlobal, arraySize, lineNumber)
+        Exit Function
+    End If
     varExists = FindVariable(SpelledName(bvar), findVar, bvar.isArray)
-    If qbNames AndAlso varExists AndAlso Not isStatic Then
+    If varExists AndAlso IsCommonJSName(findVar.jsname) AndAlso Not isStatic Then
+        ' qbjs+: DIM or REDIM of a COMMON array sizes the shared array; anything else would
+        ' make a second variable of the same name
+        If Not bvar.isArray Then
+            AddError lineNumber, "Duplicate definition: " + bvar.name + " is a COMMON variable"
+            RegisterVar = js
+            Exit Function
+        End If
+        bvar.jsname = findVar.jsname
+    ElseIf qbNames AndAlso varExists AndAlso Not isStatic Then
         bvar.jsname = findVar.jsname ' the same variable again (REDIM, SHARED): same name
     Else
         bvar.jsname = NewVarJSName(bvar)
@@ -3842,13 +3884,101 @@ Function RegisterVar$ (bvar As Variable, js As String, isGlobal As Integer, isSt
     RegisterVar = js
 End Function
 
+' qbjs+: COMMON [SHARED] declares a variable kept in __qbjs_common, one object shared by the
+' program and every module it imports, so they all see the same value. Variables are matched
+' by name (without a suffix, case ignored), not by position as in QBasic, and must have the
+' same type everywhere. Each declaration sets the starting value only if no module has yet, so
+' importing a module doesn't reset it. COMMON SHARED is also seen in SUBs and FUNCTIONs.
+Function RegisterCommonVar$ (bvar As Variable, js As String, isGlobal As Integer, arraySize As String, lineNumber As Integer)
+    Dim key As String
+    key = UCase$(VarJSName(RemoveSuffix(bvar.name)))
+    Dim where As String
+    where = "the main program"
+    If lines(lineNumber).module <> undefined Then where = lines(lineNumber).module.path
+    where = where + ", line " + String.Trim(Str$(lines(lineNumber).line))
+
+    Dim As Integer i, found
+    found = False
+    For i = 1 To UBound(commonVars)
+        If commonVars(i).key = key Then
+            found = True
+            If commonVars(i).type <> bvar.type Or commonVars(i).isArray <> bvar.isArray Then
+                AddError lineNumber, "COMMON " + bvar.name + " is " + CommonDesc(bvar.type, bvar.isArray) + " here but " + _
+                    CommonDesc(commonVars(i).type, commonVars(i).isArray) + " in " + commonVars(i).where
+            End If
+        End If
+    Next i
+    If Not found Then
+        Dim cv As CommonVar
+        cv.key = key
+        cv.type = bvar.type
+        cv.isArray = bvar.isArray
+        cv.where = where
+        i = UBound(commonVars) + 1
+        ReDim _Preserve As CommonVar commonVars(i)
+        commonVars(i) = cv
+    End If
+    ' the store is declared once, at the start of the first line, so that the modules'
+    ' functions and the program all see it (and the lines keep their numbers)
+    If UBound(commonVars) = 1 AndAlso Not found Then jsLines(1).text = "var __qbjs_common = {}; " + jsLines(1).text
+
+    bvar.jsname = "__qbjs_common." + key
+    If isGlobal Then
+        AddVariable bvar, globalVars()
+    Else
+        AddVariable bvar, localVars()
+    End If
+
+    Dim initValue As String
+    If bvar.isArray Then
+        If arraySize = "" Then
+            initValue = "QB.initArray([0], " + InitVarValue(bvar, lineNumber) + ")"
+        Else
+            initValue = "QB.initArray([" + FormatArraySize(arraySize, lineNumber) + "], " + InitVarValue(bvar, lineNumber) + ")"
+        End If
+    Else
+        initValue = InitVarValue(bvar, lineNumber)
+    End If
+    jsLines(sharedVarLine).text = jsLines(sharedVarLine).text + "if (!(" + JSStringLiteral(key) + " in __qbjs_common)) { " + bvar.jsname + " = " + initValue + "; } "
+    RegisterCommonVar = js + "/* COMMON " + bvar.name + " */ "
+End Function
+
+Function CommonDesc$ (vtype As String, isArray As Integer)
+    If isArray Then CommonDesc = "an array of " + vtype Else CommonDesc = vtype
+End Function
+
+Function IsCommonJSName (jsname As String)
+    IsCommonJSName = (Left$(jsname, 14) = "__qbjs_common.")
+End Function
+
+' A member reference (p.x, p.scores) as JavaScript. It is written as typed, except that a
+' COMMON variable's name becomes its place in __qbjs_common (__qbjs_common.P.x).
+Function MemberRefJS$ (ref As String)
+    Dim As Integer didx, neg
+    Dim As String r, prefix
+    Dim v As Variable
+    MemberRefJS = ref
+    r = ref
+    neg = (Left$(r, 1) = "-")
+    If neg Then r = Mid$(r, 2)
+    didx = InStr(r, ".")
+    If didx < 2 Then Exit Function
+    prefix = Left$(r, didx - 1)
+    If InStr(prefix, "(") Then Exit Function ' an array element's field: see QB.arrayValue
+    If FindVariable(prefix, v, False) AndAlso IsCommonJSName(v.jsname) Then
+        r = v.jsname + Mid$(r, didx)
+        If neg Then r = "-" + r
+        MemberRefJS = r
+    End If
+End Function
+
 Sub RegisterImplicitVar (varname As String, dataType As String, arraySize As String, lineNumber As Integer)
     Dim ivar As Variable
     ivar.name = RemoveSuffix(varname)
     ivar.suffixed = (RemoveSuffix(varname) <> String.Trim(varname)) ' qbjs+
     ivar.type = dataType
     If arraySize <> "" Then ivar.isArray = True
-    jsLines(implicitVarLine).text = jsLines(implicitVarLine).text + RegisterVar(ivar, "", False, False, "", arraySize, lineNumber)
+    jsLines(implicitVarLine).text = jsLines(implicitVarLine).text + RegisterVar(ivar, "", False, False, "", arraySize, lineNumber, False)
 End Sub
 
 Function FormatArraySize$ (sizeString As String, lineNumber As Integer)
@@ -4043,7 +4173,7 @@ Function ConvertExpression$ (ex As String, lineNumber As Integer)
                                         End If
                                     End If
                                 Else
-                                    js = js + " " + RemoveSuffix(word)
+                                    js = js + " " + MemberRefJS(RemoveSuffix(word))
                                 End If
                             End If
                         End If
@@ -4124,7 +4254,7 @@ Function ConvertExpression$ (ex As String, lineNumber As Integer)
                         ElseIf memberRef Then
                             ' Array stored in an element of an existing variable, don't declare it as a new variable
                             refStart = Len(js) + Len(fneg)
-                            js = js + fneg + "QB.arrayValue(" + varname + ", [" + ConvertExpression(ex2, lineNumber) + "]).value"
+                            js = js + fneg + "QB.arrayValue(" + MemberRefJS(varname) + ", [" + ConvertExpression(ex2, lineNumber) + "]).value"
                             refEnd = Len(js)
                         Else
                             ' determine how many dimensions are referenced in ex2
