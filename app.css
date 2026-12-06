@@ -291,7 +291,7 @@ button.w-row .w-val { color: var(--crt-ink-3); }
 .fs-name.link { cursor: pointer; }
 .fs-name.link:hover { text-decoration: underline; }
 .fs-name.open { color: var(--crt-led); }
-.fs-name.main::before { content: 'B6  '; }
+.fs-name.main::before { content: '▶ '; }
 .fs-menu-btn.crt-btn { height: 22px; padding: 0 8px; font-size: 11px; white-space: nowrap; }
 .fs-menu-btn[aria-expanded="true"] { color: var(--crt-acc-lt); }
 .fs-menu { position: fixed; z-index: 50; min-width: 140px; font-size: 13px; }
