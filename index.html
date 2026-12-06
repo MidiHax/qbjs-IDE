@@ -27,6 +27,7 @@
     <button type="button" class="crt-btn app-tab" role="tab" data-tab="files" aria-selected="true">Files</button>
     <button type="button" class="crt-btn app-tab" role="tab" data-tab="output" aria-selected="false">Output</button>
     <button type="button" class="crt-btn app-tab" role="tab" data-tab="messages" aria-selected="false">Messages <span id="msg-count" class="app-count" hidden></span></button>
+    <button type="button" class="crt-btn app-tab" role="tab" data-tab="tasks" aria-selected="false">Tasks <span id="task-count" class="app-count note" hidden></span></button>
     <button type="button" class="crt-btn app-tab" role="tab" data-tab="tests" aria-selected="false">Unit Tests <span id="ut-count" class="app-count" hidden></span></button>
     <button type="button" class="crt-btn app-tab" role="tab" data-tab="info" aria-selected="false">Info</button>
     <button type="button" class="crt-btn app-tab" role="tab" data-tab="records" aria-selected="false" hidden title="Record Editor"><span id="records-label"></span></button>
@@ -120,6 +121,22 @@
         <summary class="crt-label">Compiled JavaScript</summary>
         <pre id="js-code"></pre>
       </details>
+    </div>
+  </section>
+
+  <!-- Tasks: TODO:, FIXME: ... comments in the BASIC files -->
+  <section class="app-panel crt-panel" id="panel-tasks" role="tabpanel" hidden>
+    <div class="app-subbar">
+      <span id="task-summary" class="app-ut-summary"></span>
+      <span class="app-grow"></span>
+      <input id="task-filter" class="crt-field app-ut-filter" type="search" placeholder="Filter" aria-label="Filter the tasks" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="app-scroll">
+      <p id="task-empty" class="app-empty">No tasks. A comment that starts with a word in capitals and a colon, such as <code>' TODO: add a QUIT verb</code> or <code>x = 0 ' KLUDGE: reset twice</code>, is listed here, grouped by that word, from every <code>.bas</code>, <code>.bi</code> and <code>.bm</code> file in the file system and every open tab.</p>
+      <table class="crt-table" id="task-table" hidden>
+        <thead><tr><th>Task</th><th>File</th><th class="num">Line</th></tr></thead>
+        <tbody id="task-rows"></tbody>
+      </table>
     </div>
   </section>
 

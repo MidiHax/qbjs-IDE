@@ -55,6 +55,8 @@ code { color: var(--crt-acc-br); }
   background: var(--crt-danger); color: #000; font-size: 10px; line-height: 16px; text-align: center;
 }
 .app-count.warn { background: var(--crt-led); }
+/* tasks are notes, not problems: the accent colour */
+.app-count.note { background: var(--crt-acc); }
 .app-sep { width: 1px; height: 22px; background: var(--crt-line); margin: 0 4px; }
 
 /* ---------- panels ---------- */
@@ -256,6 +258,11 @@ button.w-row .w-val { color: var(--crt-ink-3); }
 
 /* ---------- messages ---------- */
 #msg-rows tr { cursor: pointer; }
+#task-rows tr { cursor: pointer; }
+#task-rows tr.task-group td { background: var(--crt-bg-head); color: var(--crt-acc-lt); font-weight: 700; letter-spacing: .06em; }
+#task-rows tr.task-group .task-n { color: var(--crt-ink-3); font-weight: 400; }
+#task-rows td.task-text { white-space: pre-wrap; word-break: break-word; }
+#task-rows td.task-file { white-space: nowrap; color: var(--crt-ink-3); }
 #msg-rows td:first-child { font-weight: 700; white-space: nowrap; }
 #msg-rows tr.error td:first-child { color: var(--crt-danger); }
 #msg-rows tr.warn td:first-child { color: var(--crt-led); }

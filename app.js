@@ -245,7 +245,7 @@ function persistVFS() {
   return saveChain;
 }
 const saveVFS = debounce(persistVFS, 400);
-const refreshFilesSoon = debounce(() => { if (currentTab === 'files') renderFiles(); }, 250);
+const refreshFilesSoon = debounce(() => { if (currentTab === 'files') renderFiles(); scanTasksSoon(); }, 250);
 
 // Every change to the VFS (from the IDE or from a running program) schedules a save.
 for (const m of ['createFile', 'createDirectory', 'writeData', 'writeText', 'renameNode', 'removeFile', 'removeDirectory', 'reset']) {
@@ -415,6 +415,7 @@ function showTab(name) {
   if (name === 'edit') { editor.refresh(); refreshOutline(); refreshOutline.flush(); }
   if (name === 'files') { renderFiles(); checkFolder(); }
   if (name === 'tests') { scanTests(); renderTests(); }
+  if (name === 'tasks') scanTasks();
   if (name === 'output') resizeScreen();
 }
 for (const b of document.querySelectorAll('.app-tab')) b.addEventListener('click', () => showTab(b.dataset.tab)); // file tabs add their own
@@ -530,6 +531,7 @@ function newTab(path, name, text, saved) {
   tabs.push(t);
   if (path) restoreBreakpoints(t.doc, path);
   labelTab(t);
+  scanTasksSoon();
   return t;
 }
 
@@ -607,6 +609,7 @@ async function closeTab(t, force = false) {
   }
   updateTitle();
   saveTabs();
+  scanTasksSoon();
   if (currentTab === 'files') renderFiles();
   return true;
 }
@@ -1990,6 +1993,131 @@ function updateRunState(force) {
 }
 setInterval(updateRunState, 150);
 
+// ---------------------------------------------------------------- tasks
+// The Tasks tab lists comment tokens: a comment that starts with a word in capitals and a colon
+// (' TODO: ..., REM FIXME: ..., x = 0 ' KLUDGE: ...), grouped by that word, from every BASIC
+// file in the file system and every unsaved tab. An open tab's text is used, unsaved edits
+// included, so the list follows typing. $IF JAVASCRIPT blocks are skipped. A click on a task
+// opens its file at that line. The files are scanned again after a change (a file written, a
+// tab edited, opened or closed); a file whose text hasn't changed keeps its list.
+const TASK_TOKEN = /^\s*([A-Z][A-Z0-9_]*[A-Z0-9]):(.*)$/;
+const tasks = {
+  files: new Map(), // key (path, or a tab for an unsaved one) -> { label, path, tab, text or sig, items: [{ tag, text, line }] }
+  closed: new Set(store.get('tasksClosed', [])), // collapsed groups
+};
+
+function findTasks(text) {
+  const items = [];
+  let inJs = false;
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const [code, comment] = splitComment(lines[i]);
+    const u = code.trim().toUpperCase();
+    if (inJs) { if (/^\$END/.test(u)) inJs = false; continue; }
+    if (/^\$IF\s+JAVASCRIPT\b/.test(u)) { inJs = true; continue; }
+    const m = comment && TASK_TOKEN.exec(comment);
+    if (m) items.push({ tag: m[1], text: m[2].trim(), line: i + 1 });
+  }
+  return items;
+}
+
+function scanTasks() {
+  const next = new Map();
+  const add = (key, entry, sameAs) => {
+    const old = tasks.files.get(key);
+    next.set(key, old && sameAs(old) ? Object.assign(old, entry) : { ...entry, items: findTasks(entry.text ?? bytesToText(entry.node.data)) });
+  };
+  const walk = (dir) => {
+    for (const n of vfs.getChildren(dir)) {
+      if (n.type === vfs.DIRECTORY) { walk(n); continue; }
+      if (!isBasic(n.name)) continue;
+      const path = vfs.fullPath(n);
+      const t = findTab(path);
+      if (t) {
+        const text = t.doc.getValue();
+        add(path, { label: path, path, tab: null, text, sig: null }, (o) => o.text === text);
+      } else {
+        const sig = UT.signature(new Uint8Array(n.data));
+        add(path, { label: path, path, tab: null, text: null, sig, node: n }, (o) => o.sig === sig);
+      }
+    }
+  };
+  walk(vfs.rootDirectory());
+  for (const t of tabs) {
+    if (t.path || !isBasic(t.name)) continue;
+    const text = t.doc.getValue();
+    add(t, { label: t.name + ' (not saved)', path: null, tab: t, text, sig: null }, (o) => o.text === text);
+  }
+  for (const e of next.values()) delete e.node; // no need to keep the file's data
+  tasks.files = next;
+  renderTasks();
+}
+const scanTasksSoon = debounce(scanTasks, 500);
+
+function renderTasks() {
+  const q = $('task-filter').value.trim().toLowerCase();
+  const groups = new Map(); // tag -> [{ file, item }]
+  let total = 0, files = 0;
+  for (const f of tasks.files.values()) {
+    if (f.items.length) files++;
+    for (const item of f.items) {
+      total++;
+      if (q && !`${item.tag} ${item.text} ${f.label}`.toLowerCase().includes(q)) continue;
+      if (!groups.has(item.tag)) groups.set(item.tag, []);
+      groups.get(item.tag).push({ f, item });
+    }
+  }
+  const badge = $('task-count');
+  badge.textContent = total;
+  badge.hidden = !total;
+  $('task-summary').textContent = total ? `${total} task${total === 1 ? '' : 's'} in ${files} file${files === 1 ? '' : 's'}` : '';
+  if (currentTab !== 'tasks') return;
+
+  const rows = $('task-rows');
+  rows.innerHTML = '';
+  $('task-table').hidden = !groups.size;
+  $('task-empty').hidden = !!total;
+  for (const tag of [...groups.keys()].sort()) {
+    const list = groups.get(tag).sort((a, b) => (a.f.label < b.f.label ? -1 : a.f.label > b.f.label ? 1 : a.item.line - b.item.line));
+    const open = !tasks.closed.has(tag) || !!q;
+    const head = document.createElement('tr');
+    head.className = 'task-group';
+    const td = document.createElement('td');
+    td.colSpan = 3;
+    const n = document.createElement('span');
+    n.className = 'task-n';
+    n.textContent = ` (${list.length})`;
+    td.append((open ? '▾ ' : '▸ ') + tag, n);
+    head.appendChild(td);
+    head.title = open ? 'Click to hide these' : 'Click to show these';
+    head.addEventListener('click', () => {
+      if (tasks.closed.has(tag)) tasks.closed.delete(tag); else tasks.closed.add(tag);
+      store.set('tasksClosed', [...tasks.closed]);
+      renderTasks();
+    });
+    rows.appendChild(head);
+    if (!open) continue;
+    for (const { f, item } of list) {
+      const tr = document.createElement('tr');
+      const cells = [[item.text, 'task-text'], [f.label, 'task-file'], [String(item.line), 'num']];
+      for (const [text, cls] of cells) { const c = document.createElement('td'); c.className = cls; c.textContent = text; tr.appendChild(c); }
+      tr.title = `${tag}: ${item.text} - click to open ${f.label} at line ${item.line}`;
+      tr.addEventListener('click', () => openTask(f, item.line));
+      rows.appendChild(tr);
+    }
+  }
+}
+
+function openTask(f, line) {
+  const t = f.tab && tabs.includes(f.tab) ? f.tab : f.path ? openFile(f.path, false) : null;
+  if (!t) return;
+  showFile(t);
+  jumpTo(editor, line);
+}
+$('task-filter').addEventListener('input', renderTasks);
+$('task-filter').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.target.value = ''; renderTasks(); } });
+editor.on('changes', () => scanTasksSoon());
+
 // ---------------------------------------------------------------- unit tests
 // The Unit Tests tab: every .tst file in the VFS, with its tests (FUNCTIONs without
 // parameters, see unittests.js), and the result and output of each. The VFS is scanned every
@@ -3234,6 +3362,7 @@ $('caps-toggle').addEventListener('change', (e) => { capKeywords = e.target.chec
   if (!folder && canUseFolders) folder = await dbGet(DB_FOLDER).catch(() => null) || null;
   updateBackendUI();
   restoreTabs();
+  scanTasks();
   showTab('files'); // the Files tab is the one shown first
   updateRunState(true);
 })();
