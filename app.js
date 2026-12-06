@@ -397,40 +397,30 @@ const confirmBox = (title, message, okText = 'OK', danger = false) => ask({ titl
 const alertBox = (title, message) => ask({ title, message, cancelText: null });
 
 // ---------------------------------------------------------------- tabs
-let currentTab = 'code';
+// The standard tabs (Files, Output, Messages, ...) and, after them, a tab for each file open in
+// the editor (see "editor tabs"); those all have data-tab "edit".
+let currentTab = 'files';
 let debug = null; // the debugging session (see the debugger section)
+const tabs = [];    // the open files: { path (null: not saved yet), name (an unsaved one's name), doc, saved, tab }
+let active = null;  // the tab whose file is in the editor
+let mainTab = null; // the program Run starts
 function showTab(name) {
   currentTab = name;
-  const inc = name === 'include';
   for (const b of document.querySelectorAll('.app-tab')) {
-    b.setAttribute('aria-selected', String(b.dataset.tab === name && (!inc || !!incActive && b === incActive.tab)));
+    b.setAttribute('aria-selected', String(b.dataset.tab === name && (name !== 'edit' || !!active && b === active.tab)));
   }
   for (const p of document.querySelectorAll('.app-panel')) p.hidden = p.id !== 'panel-' + name;
   updateRunButtons();
-  if (name === 'code' || inc) {
-    // the outline pane belongs to whichever code editor is shown
-    const host = $('panel-' + name).querySelector('.app-code');
-    for (const id of ['outline', 'watch']) if ($(id).parentElement !== host) host.appendChild($(id));
-    refreshOutline(); refreshOutline.flush();
-  }
-  if (inc) incEditor.refresh();
   updateTitle();
-  if (name === 'code') { editor.refresh(); }
-  if (name === 'fileeditor') { fileEditor.refresh(); }
+  if (name === 'edit') { editor.refresh(); refreshOutline(); refreshOutline.flush(); }
   if (name === 'files') { renderFiles(); checkFolder(); }
   if (name === 'tests') { scanTests(); renderTests(); }
   if (name === 'output') resizeScreen();
 }
-for (const b of document.querySelectorAll('.app-tab')) b.addEventListener('click', () => showTab(b.dataset.tab)); // include tabs add their own
+for (const b of document.querySelectorAll('.app-tab')) b.addEventListener('click', () => showTab(b.dataset.tab)); // file tabs add their own
 
-// Include files don't run: no Run or Debug on their tabs. While debugging, Stop and the step
-// buttons are shown on every tab, since a step can stop in an include file.
+// the step buttons are shown while debugging
 function updateRunButtons() {
-  const inc = currentTab === 'include';
-  $('btn-run').hidden = inc;
-  $('btn-debug').hidden = inc;
-  $('btn-stop').hidden = inc && !debug;
-  $('sep-run').hidden = inc && !debug;
   $('dbg-controls').hidden = !debug;
 }
 
@@ -440,7 +430,7 @@ function resizeScreen() {
 }
 addEventListener('resize', resizeScreen);
 
-// ---------------------------------------------------------------- editors
+// ---------------------------------------------------------------- editor
 const tabKeys = {
   Tab: (cm) => cm.somethingSelected() ? cm.indentSelection('add') : cm.replaceSelection('    ', 'end'),
   'Shift-Tab': (cm) => cm.indentSelection('subtract'),
@@ -450,14 +440,14 @@ const editor = CodeMirror($('editor'), {
   mode: 'qbjs', theme: 'crt', lineNumbers: true, styleActiveLine: true, gutters: [BP_GUTTER, 'CodeMirror-linenumbers'],
   indentUnit: 4, tabSize: 4, indentWithTabs: false, extraKeys: tabKeys,
 });
-const fileEditor = CodeMirror($('file-editor'), {
-  mode: 'text/plain', theme: 'crt', lineNumbers: true, styleActiveLine: true,
-  indentUnit: 4, tabSize: 4, extraKeys: tabKeys,
-});
+// BASIC files get highlighting, keyword capitals, breakpoints and the outline; others are plain text
+const isBasic = (name) => ['bas', 'bi', 'bm', 'inc', 'tst'].includes(extOf(name));
+const modeFor = (name) => (isBasic(name) ? 'qbjs' : 'text/plain');
+const basicInEditor = () => editor.getOption('mode') === 'qbjs';
 
-// Breakpoints are gutter markers on the editors' lines, so they move with the text as it is
-// edited. A file that is not in an editor (another program, a closed include tab) keeps its
-// breakpoint line numbers in bpSaved until it is opened again. They are not kept on reload.
+// Breakpoints are gutter markers on the documents' lines, so they move with the text as it is
+// edited. A file that is not open in a tab keeps its breakpoint line numbers in bpSaved until
+// it is opened again. They are not kept on reload.
 const bpSaved = new Map(); // path -> [line numbers]
 function bpMarker() {
   const d = document.createElement('div');
@@ -478,275 +468,300 @@ function docBreakpoints(doc) { // 1-based line numbers
   doc.eachLine((h) => { n++; if (h.gutterMarkers && h.gutterMarkers[BP_GUTTER]) lines.push(n); });
   return lines;
 }
-function saveBreakpoints(cm, path) {
-  const lines = docBreakpoints(cm.getDoc());
+function saveBreakpoints(doc, path) {
+  const lines = docBreakpoints(doc);
   if (lines.length) bpSaved.set(path, lines); else bpSaved.delete(path);
 }
-function restoreBreakpoints(cm, path) {
-  for (const l of bpSaved.get(path) || []) if (l <= cm.lineCount()) cm.setGutterMarker(l - 1, BP_GUTTER, bpMarker());
+function restoreBreakpoints(doc, path) {
+  for (const l of bpSaved.get(path) || []) if (l <= doc.lineCount()) doc.setGutterMarker(l - 1, BP_GUTTER, bpMarker());
   bpSaved.delete(path);
 }
 
-// The program in the main editor
-let progPath = null;     // VFS path, or null when untitled
-let savedText = '';      // text as last saved / opened, for the modified marker
-let untitledName = 'untitled.bas';
+// ---------------------------------------------------------------- editor tabs
+// Each open file has a tab of its own after the standard tabs. A file is opened with Open on the
+// Files tab (or a click on its name), from the outline (a double-click on an $INCLUDE or
+// IMPORT), from a message, a test or the debugger, or made with New or Open from Computer.
+// Opening a file that is open already brings its tab to the front. The tabs share one editor
+// but each keeps its own document (text, undo, cursor, breakpoints).
+//
+// One .bas tab is the main program, marked with a triangle: Run, Debug and Restart start it
+// whichever tab is in front, so a module or include file can be edited and the program run from
+// there. The first .bas file opened becomes the main program; Set as Main Program (File menu, a
+// tab's right-click menu, the editor's bar or the Files tab) picks another. The open tabs, with
+// their unsaved edits, are kept when the page is reloaded.
+const tabName = (t) => (t.path ? baseName(t.path) : t.name);
+const tabFull = (t) => t.path || t.name;
+const tabDirty = (t) => t.doc.getValue() !== t.saved;
+const isProgram = (t) => !!t && extOf(tabFull(t)) === 'bas';
+// is q the path p or inside the folder p ("/" holds everything)?
+const under = (q, p) => !!q && (p === '/' || q === p || q.startsWith(p + '/'));
+function findTab(path) {
+  if (!path) return null;
+  const p = normPath(path).toLowerCase();
+  return tabs.find((t) => t.path && t.path.toLowerCase() === p) || null;
+}
 
-function isDirty() { return editor.getValue() !== savedText; }
-function updateTitle() {
-  const inc = typeof incActive !== 'undefined' && currentTab === 'include' && incActive;
-  const name = inc ? incActive.path : progPath || untitledName;
-  const dirty = inc ? incDirty(incActive) : isDirty();
-  // the header bars of the Code tab and the include tab name the file each one edits
-  const prog = progPath || untitledName;
-  $('code-file').textContent = prog + (isDirty() ? ' *' : '');
-  $('code-file').title = (progPath ? prog : prog + ' (not saved yet)') + (isDirty() ? ' - has unsaved changes' : '');
-  if (incActive) {
-    $('inc-file').textContent = incActive.path + (incDirty(incActive) ? ' *' : '');
-    $('inc-file').title = incActive.path + ' (include file)' + (incDirty(incActive) ? ' - has unsaved changes' : '');
+function labelTab(t) {
+  const main = t === mainTab;
+  t.tab.classList.toggle('app-tab-main', main);
+  t.tab.querySelector('.app-tab-name').textContent = (main ? '▶ ' : '') + tabName(t) + (tabDirty(t) ? ' *' : '');
+  t.tab.title = (t.path || t.name + ' (not saved yet)') + (main ? ' - the main program, which Run starts' : '') + '. Right-click for more.';
+}
+
+function newTab(path, name, text, saved) {
+  const t = { path, name, saved, doc: CodeMirror.Doc(text, modeFor(path || name)) };
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'crt-btn app-tab app-tab-file';
+  b.setAttribute('role', 'tab');
+  b.dataset.tab = 'edit';
+  const label = document.createElement('span');
+  label.className = 'app-tab-name';
+  const x = document.createElement('span');
+  x.className = 'app-tab-x';
+  x.textContent = '×';
+  x.title = 'Close';
+  b.append(label, x);
+  b.addEventListener('click', (e) => { if (e.target === x) closeTab(t); else showFile(t); });
+  b.addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); closeTab(t); } }); // middle click
+  b.addEventListener('contextmenu', (e) => { e.preventDefault(); closeFileMenu(); openFileMenu(b, tabActions(t)); });
+  t.tab = b;
+  document.querySelector('.app-tabs').appendChild(b);
+  tabs.push(t);
+  if (path) restoreBreakpoints(t.doc, path);
+  labelTab(t);
+  return t;
+}
+
+function tabActions(t) {
+  const running = isRunning();
+  return [
+    ['Set as Main Program', () => setMain(t), false, t === mainTab || !isProgram(t)],
+    ['Save', () => saveTab(t), false, running],
+    ['Save As…', () => saveTab(t, true), false, running],
+    ['Download', () => downloadTab(t)],
+    ['Close', () => closeTab(t)],
+  ];
+}
+
+// puts a tab's document in the editor, without bringing the editor to the front
+function selectTab(t) {
+  active = t;
+  if (editor.getDoc() !== t.doc) editor.swapDoc(t.doc);
+  syncMode();
+  saveTabs();
+}
+// after a tab is shown, renamed or saved as another kind of file
+function syncMode() {
+  if (!active) return;
+  const m = modeFor(tabFull(active));
+  if (editor.getOption('mode') !== m) editor.setOption('mode', m);
+  $('panel-edit').classList.toggle('app-plain', m !== 'qbjs');
+}
+function showFile(t, focus = true) {
+  selectTab(t);
+  showTab('edit');
+  if (focus) editor.focus();
+}
+
+// Opens a file in a tab of its own, or brings its tab to the front if it is open already.
+// Returns the tab, or null if there is no such file.
+function openFile(path, show = true) {
+  const node = getNode(path);
+  if (!node || node.type !== vfs.FILE) { alertBox('File not found', `${path} is not in the file system.`); return null; }
+  const full = vfs.fullPath(node);
+  let t = findTab(full);
+  if (!t) {
+    const text = bytesToText(node.data);
+    t = newTab(full, '', text, text);
+    if (!mainTab && isProgram(t)) setMain(t);
   }
-  document.title = baseName(name) + (dirty ? ' *' : '') + ' - QBJS+ IDE';
+  if (show) showFile(t);
+  return t;
 }
-const saveBuffer = debounce(() => store.set('buffer', { path: progPath, untitledName, text: editor.getValue(), savedText }), 400);
-editor.on('changes', () => { updateTitle(); saveBuffer(); clearErrorMarks(); });
 
-function setProgram(text, path, name) {
-  saveBreakpoints(editor, progPath || '');
-  editor.setValue(text);
-  editor.clearHistory();
-  progPath = path;
-  savedText = text;
-  restoreBreakpoints(editor, progPath || '');
-  if (name) untitledName = name;
+function setMain(t) {
+  const old = mainTab;
+  mainTab = t;
+  if (old && tabs.includes(old)) labelTab(old);
+  if (t) labelTab(t);
   updateTitle();
-  saveBuffer();
+  saveTabs();
+  if (currentTab === 'files') renderFiles();
 }
 
-async function confirmDiscard() {
-  if (!isDirty()) return true;
-  return !!(await confirmBox('Unsaved changes', `${progPath || untitledName} has unsaved changes. Discard them?`, 'Discard', true));
+async function closeTab(t, force = false) {
+  if (!force && tabDirty(t) &&
+      !(await confirmBox('Unsaved changes', `${tabFull(t)} has unsaved changes. Discard them?`, 'Discard', true))) return false;
+  const i = tabs.indexOf(t);
+  if (i < 0) return true;
+  tabs.splice(i, 1);
+  t.tab.remove();
+  if (t.path) saveBreakpoints(t.doc, t.path);
+  if (mainTab === t) mainTab = null;
+  if (active === t) {
+    active = null;
+    const next = tabs[i] || tabs[i - 1];
+    if (next) selectTab(next); else editor.swapDoc(CodeMirror.Doc('', 'qbjs'));
+    if (currentTab === 'edit') { if (next) showFile(next); else showTab('files'); }
+  }
+  updateTitle();
+  saveTabs();
+  if (currentTab === 'files') renderFiles();
+  return true;
 }
 
-function defaultSaveName() {
-  return progPath || joinPath(fsCwd, untitledName);
+// a name for a new tab that no other unsaved tab has: untitled.bas, untitled2.bas, ...
+function untitledName() {
+  for (let i = 1; ; i++) {
+    const n = i === 1 ? 'untitled.bas' : `untitled${i}.bas`;
+    if (!tabs.some((t) => !t.path && t.name.toLowerCase() === n)) return n;
+  }
 }
+function withExt(p, ext) { return extOf(p) || !ext ? p : p + '.' + ext; }
 
-async function saveProgram(forceAs = false) {
+async function saveTab(t, saveAs = false) {
   if (isRunning()) return false;
-  let path = progPath;
-  if (!path || forceAs) {
+  let path = t.path;
+  if (!path || saveAs) {
+    const ext = extOf(tabFull(t));
     const answer = await ask({
-      title: 'Save Program As', message: 'File name (use folder/name.bas to save into a folder):',
-      value: defaultSaveName().replace(/^\//, ''), okText: 'Save',
+      title: 'Save As', message: `File name (use folder/name${ext ? '.' + ext : ''} to save into a folder):`,
+      value: (t.path || joinPath(fsCwd, t.name)).replace(/^\//, ''), okText: 'Save',
       validate: (v) => {
         const e = pathError(v); if (e) return e;
-        const n = getNode(withBasExt(v));
+        const p = withExt(v, ext);
+        const n = getNode(p);
         if (n && n.type === vfs.DIRECTORY) return 'A folder with that name already exists.';
+        const o = findTab(p);
+        if (o && o !== t) return 'That file is open in another tab.';
         return '';
       },
     });
     if (!answer) return false;
-    path = normPath(withBasExt(answer));
+    path = normPath(withExt(answer, ext));
     const existing = getNode(path);
-    if (existing && path !== progPath &&
+    if (existing && findTab(path) !== t &&
         !(await confirmBox('Replace file?', `${path} already exists. Replace it?`, 'Replace', true))) return false;
   }
-  try { writeTextFile(path, editor.getValue()); }
+  const text = t.doc.getValue();
+  let node;
+  try { node = writeTextFile(path, text); }
   catch (e) { await alertBox('Save failed', e.message); return false; }
-  progPath = path;
-  savedText = editor.getValue();
+  t.path = vfs.fullPath(node);
+  t.saved = text;
+  if (t === active) syncMode();
+  labelTab(t);
   updateTitle();
-  saveBuffer();
-  flashStatus('Saved ' + path);
+  saveTabs();
+  flashStatus('Saved ' + t.path);
+  if (currentTab === 'files') renderFiles();
   return true;
 }
-function withBasExt(p) { return extOf(p) ? p : p + '.bas'; }
+
+function downloadTab(t) {
+  downloadBlob(new Blob([textToBytes(t.doc.getValue())], { type: 'text/plain' }), tabName(t));
+}
+
+// The bar above the editor names the file in it and the main program; the page title names the
+// file in front
+function updateTitle() {
+  const t = active;
+  const dirty = !!t && tabDirty(t);
+  $('code-file').textContent = t ? tabFull(t) + (dirty ? ' *' : '') : '';
+  $('code-file').title = t ? (t.path || t.name + ' (not saved yet)') + (dirty ? ' - has unsaved changes' : '') : '';
+  $('main-file').textContent = mainTab ? tabFull(mainTab) : 'none';
+  $('main-file').title = mainTab ? 'Run starts ' + tabFull(mainTab) : 'No main program: Run starts the .bas file in front';
+  $('btn-setmain').hidden = !isProgram(t) || t === mainTab;
+  $('btn-run').title = mainTab ? `Run ${tabName(mainTab)} (F5 or Ctrl+R)` : 'Run (F5 or Ctrl+R)';
+  document.title = (currentTab === 'edit' && t ? tabName(t) + (dirty ? ' *' : '') + ' - ' : '') + 'QBJS+ IDE';
+}
+$('btn-setmain').addEventListener('click', () => { if (active) setMain(active); });
+
+// The open tabs, kept for the next visit: a saved file's text only when it has unsaved edits
+const saveTabs = debounce(() => store.set('tabs', {
+  list: tabs.map((t) => ({ path: t.path, name: t.name, text: t.path && !tabDirty(t) ? undefined : t.doc.getValue(), clean: !tabDirty(t) })),
+  active: tabs.indexOf(active), main: tabs.indexOf(mainTab),
+}), 400);
+addEventListener('pagehide', () => saveTabs.flush());
+editor.on('changes', () => { if (active) labelTab(active); updateTitle(); saveTabs(); clearErrorMarks(); });
+
+// At startup: the tabs that were open. A file that is gone keeps its tab, unsaved, if it had
+// edits. The first visit opens a starter program (so does a visit after an IDE without tabs,
+// which kept the one program it had).
+function restoreTabs() {
+  const st = store.get('tabs', null);
+  const made = [];
+  if (st && Array.isArray(st.list)) {
+    for (const e of st.list) {
+      let t = null;
+      const node = e.path && getNode(e.path);
+      if (node && node.type === vfs.FILE) {
+        const disk = bytesToText(node.data);
+        t = newTab(vfs.fullPath(node), '', e.clean || typeof e.text !== 'string' ? disk : e.text, disk);
+      } else if (typeof e.text === 'string' && (!e.path || !e.clean)) {
+        t = newTab(null, e.path ? baseName(e.path) : e.name || untitledName(), e.text, e.clean && !e.path ? e.text : '');
+      }
+      made.push(t);
+    }
+    mainTab = made[st.main] || null;
+    const a = made[st.active] || made.find(Boolean);
+    for (const t of made) if (t) labelTab(t);
+    if (a) selectTab(a);
+  } else {
+    const buf = store.get('buffer', null); // the one program an IDE without tabs kept
+    let t;
+    if (buf && typeof buf.text === 'string') {
+      const node = buf.path && getNode(buf.path);
+      const disk = node && node.type === vfs.FILE ? bytesToText(node.data) : null;
+      t = disk !== null ? newTab(vfs.fullPath(node), '', buf.text, disk)
+        : newTab(null, buf.untitledName || (buf.path ? baseName(buf.path) : 'untitled.bas'), buf.text, buf.path ? '' : buf.savedText ?? '');
+    } else t = newTab(null, 'hello.bas', STARTER, STARTER);
+    setMain(t);
+    selectTab(t);
+  }
+  updateTitle();
+}
 
 // The toolbar's File menu (disk icon) runs the hidden File commands, so they keep one place
-// for their handlers and their disabled state (while a program runs).
+// for their handlers and their disabled state (while a program runs). They act on the tab
+// whose file is in the editor.
 attachMenu($('btn-file'), () => [
   ['New', () => $('btn-new').click(), false, $('btn-new').disabled],
-  ['Save', () => $('btn-save').click(), false, $('btn-save').disabled, 'Ctrl+S'],
-  ['Save As…', () => $('btn-saveas').click(), false, $('btn-saveas').disabled, 'Ctrl+Shift+S'],
-  ['Download', () => $('btn-download').click(), false, $('btn-download').disabled],
+  ['Save', () => $('btn-save').click(), false, $('btn-save').disabled || !active, 'Ctrl+S'],
+  ['Save As…', () => $('btn-saveas').click(), false, $('btn-saveas').disabled || !active, 'Ctrl+Shift+S'],
+  ['Download', () => $('btn-download').click(), false, !active],
+  ['Set as Main Program', () => setMain(active), false, !isProgram(active) || active === mainTab],
   ['Open from Computer…', () => $('btn-open').click(), false, $('btn-open').disabled],
 ]);
-$('btn-save').addEventListener('click', () => (currentTab === 'include' && incActive ? saveInclude(incActive, false) : saveProgram(false)));
-$('btn-saveas').addEventListener('click', () => (currentTab === 'include' && incActive ? saveInclude(incActive, true) : saveProgram(true)));
-$('btn-new').addEventListener('click', async () => {
-  if (isRunning() || !(await confirmDiscard())) return;
-  setProgram('', null, 'untitled.bas');
-  showTab('code');
-  editor.focus();
+$('btn-save').addEventListener('click', () => { if (active) saveTab(active); });
+$('btn-saveas').addEventListener('click', () => { if (active) saveTab(active, true); });
+$('btn-download').addEventListener('click', () => { if (active) downloadTab(active); });
+// New starts a program in a tab of its own, and makes it the main program
+$('btn-new').addEventListener('click', () => {
+  if (isRunning()) return;
+  const t = newTab(null, untitledName(), '', '');
+  setMain(t);
+  showFile(t);
 });
-$('btn-download').addEventListener('click', () => {
-  if (currentTab === 'include' && incActive) {
-    downloadBlob(new Blob([textToBytes(incActive.doc.getValue())], { type: 'text/plain' }), baseName(incActive.path));
-    return;
-  }
-  downloadBlob(new Blob([textToBytes(editor.getValue())], { type: 'text/plain' }), baseName(progPath || untitledName));
-});
-$('btn-open').addEventListener('click', async () => {
-  if (isRunning() || !(await confirmDiscard())) return;
+$('btn-open').addEventListener('click', () => {
+  if (isRunning()) return;
   $('open-input').value = '';
   $('open-input').click();
 });
+// a file from the computer opens in a new tab, unsaved (Save puts it in the file system); a .bas
+// file becomes the main program
 $('open-input').addEventListener('change', async (e) => {
   const f = e.target.files[0];
   if (!f) return;
-  setProgram(bytesToText(await f.arrayBuffer()), null, f.name);
-  showTab('code');
+  const text = bytesToText(await f.arrayBuffer());
+  const t = newTab(null, f.name, text, text);
+  if (isProgram(t)) setMain(t);
+  showFile(t);
 });
 
-function openProgram(path) {
-  setProgram(readTextFile(path) ?? '', normPath(path));
-  showTab('code');
-  editor.focus();
-}
-
-// ---------------------------------------------------------------- file editor (non-program files)
-let fePath = null, feSaved = '';
-function openFileEditor(path) {
-  fePath = normPath(path);
-  feSaved = readTextFile(fePath) ?? '';
-  const ext = extOf(fePath);
-  fileEditor.setOption('mode', ['bi', 'bm', 'bas', 'inc'].includes(ext) ? 'qbjs' : 'text/plain');
-  fileEditor.setValue(feSaved);
-  fileEditor.clearHistory();
-  updateFileEditorLabel();
-  document.querySelector('.app-tab[data-tab="fileeditor"]').hidden = false;
-  showTab('fileeditor');
-  fileEditor.focus();
-}
-function updateFileEditorLabel() {
-  const dirty = fileEditor.getValue() !== feSaved;
-  $('fileeditor-label').textContent = (fePath ? baseName(fePath) : '') + (dirty ? ' *' : '');
-  $('fileeditor-path').textContent = fePath || '';
-}
-fileEditor.on('changes', updateFileEditorLabel);
-function saveFileEditor() {
-  if (!fePath) return;
-  try { writeTextFile(fePath, fileEditor.getValue()); }
-  catch (e) { alertBox('Save failed', e.message); return; }
-  feSaved = fileEditor.getValue();
-  updateFileEditorLabel();
-  flashStatus('Saved ' + fePath);
-}
-async function closeFileEditor(force = false) {
-  if (!force && fileEditor.getValue() !== feSaved &&
-      !(await confirmBox('Unsaved changes', `${fePath} has unsaved changes. Discard them?`, 'Discard', true))) return;
-  fePath = null;
-  document.querySelector('.app-tab[data-tab="fileeditor"]').hidden = true;
-  if (currentTab === 'fileeditor') showTab('files');
-}
-$('fe-save').addEventListener('click', saveFileEditor);
-$('fe-close').addEventListener('click', () => closeFileEditor());
-
-// ---------------------------------------------------------------- include tabs
-// Double-clicking an $INCLUDE in the outline opens the file in a tab of its own, after the
-// standard tabs and in a different colour. Its editor works like the program's (highlighting,
-// keyword capitals, outline), but Run and Stop are hidden there: Save, Save As and Download
-// apply to the include file. Each tab keeps its own document (undo, cursor). The tabs are not
-// kept when the page is reloaded.
-const incEditor = CodeMirror($('inc-editor'), {
-  mode: 'qbjs', theme: 'crt', lineNumbers: true, styleActiveLine: true, gutters: [BP_GUTTER, 'CodeMirror-linenumbers'],
-  indentUnit: 4, tabSize: 4, indentWithTabs: false, extraKeys: tabKeys,
-});
-const incTabs = [];   // { path, doc, saved, tab }
-let incActive = null; // the tab shown in the include panel
-
-const incDirty = (t) => t.doc.getValue() !== t.saved;
-function incLabel(t) {
-  t.tab.querySelector('.app-tab-name').textContent = baseName(t.path) + (incDirty(t) ? ' *' : '');
-  t.tab.title = t.path + ' (include file)';
-}
-
-function openIncludeTab(path) {
-  let t = incTabs.find((x) => x.path === path);
-  if (!t) {
-    const text = readTextFile(path) ?? '';
-    t = { path, saved: text, doc: CodeMirror.Doc(text, 'qbjs') };
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'crt-btn app-tab app-tab-inc';
-    b.setAttribute('role', 'tab');
-    b.dataset.tab = 'include';
-    const name = document.createElement('span');
-    name.className = 'app-tab-name';
-    const x = document.createElement('span');
-    x.className = 'app-tab-x';
-    x.textContent = '×';
-    x.title = 'Close';
-    b.append(name, x);
-    b.addEventListener('click', (e) => { if (e.target === x) closeIncludeTab(t); else showInclude(t); });
-    b.addEventListener('auxclick', (e) => { if (e.button === 1) { e.preventDefault(); closeIncludeTab(t); } }); // middle click
-    t.tab = b;
-    document.querySelector('.app-tabs').appendChild(b);
-    incTabs.push(t);
-    incLabel(t);
-    showInclude(t);
-    restoreBreakpoints(incEditor, path);
-    return;
-  }
-  showInclude(t);
-}
-
-function showInclude(t) {
-  incActive = t;
-  if (incEditor.getDoc() !== t.doc) incEditor.swapDoc(t.doc);
-  showTab('include');
-  incEditor.focus();
-}
-
-async function closeIncludeTab(t, force = false) {
-  if (!force && incDirty(t) &&
-      !(await confirmBox('Unsaved changes', `${t.path} has unsaved changes. Discard them?`, 'Discard', true))) return;
-  const i = incTabs.indexOf(t);
-  if (i < 0) return;
-  incTabs.splice(i, 1);
-  t.tab.remove();
-  bpSaved.set(t.path, docBreakpoints(t.doc));
-  if (incActive !== t) return;
-  incActive = null;
-  incEditor.swapDoc(CodeMirror.Doc('', 'qbjs'));
-  const next = incTabs[i] || incTabs[i - 1];
-  if (currentTab === 'include') { if (next) showInclude(next); else showTab('code'); }
-}
-
-async function saveInclude(t, saveAs = false) {
-  let path = t.path;
-  if (saveAs) {
-    const answer = await ask({
-      title: 'Save Include File As', message: 'File name (use folder/name.bi to save into a folder):',
-      value: t.path.replace(/^\//, ''), okText: 'Save',
-      validate: (v) => {
-        const e = pathError(v); if (e) return e;
-        const n = getNode(v);
-        if (n && n.type === vfs.DIRECTORY) return 'A folder with that name already exists.';
-        if (incTabs.some((o) => o !== t && o.path === vfs.fullPath(n || {}))) return 'That file is open in another tab.';
-        return '';
-      },
-    });
-    if (!answer) return false;
-    path = normPath(answer);
-    const existing = getNode(path);
-    if (existing && vfs.fullPath(existing) !== t.path &&
-        !(await confirmBox('Replace file?', `${path} already exists. Replace it?`, 'Replace', true))) return false;
-  }
-  try { writeTextFile(path, t.doc.getValue()); }
-  catch (e) { await alertBox('Save failed', e.message); return false; }
-  const node = getNode(path);
-  t.path = node ? vfs.fullPath(node) : path;
-  t.saved = t.doc.getValue();
-  incLabel(t);
-  updateTitle();
-  flashStatus('Saved ' + t.path);
-  return true;
-}
-
-incEditor.on('changes', () => { if (incActive) incLabel(incActive); updateTitle(); });
 addEventListener('beforeunload', (e) => {
-  if (incTabs.some(incDirty) || (rec && rec.dirty)) { e.preventDefault(); e.returnValue = ''; }
+  if (rec && rec.dirty) { e.preventDefault(); e.returnValue = ''; }
 });
 
 // ---------------------------------------------------------------- record editor
@@ -768,12 +783,12 @@ function includeNames(text) {
   return names;
 }
 
-// The TYPEs of the program in the editor and of the files it includes (and they include),
-// read from open include tabs first so unsaved edits count.
+// The TYPEs of the main program and of the files it includes (and they include), then of the
+// file in the editor (a module) and its includes. Open tabs are read first, so unsaved edits count.
 function programTypes() {
   const types = new Map(), consts = new Map(), seen = new Set();
-  const folder = vfs.fullPath(programFolder(progPath));
-  (function scan(text, label) {
+  const folder = vfs.fullPath(programFolder(mainTab && mainTab.path));
+  const scan = (text, label) => {
     R.parseTypes(text, types, consts, label);
     for (const name of includeNames(text)) {
       const rel = name.replaceAll('\\', '/');
@@ -782,10 +797,15 @@ function programTypes() {
       const path = vfs.fullPath(node);
       if (seen.has(path)) continue;
       seen.add(path);
-      const tab = incTabs.find((t) => t.path === path);
+      const tab = findTab(path);
       scan(tab ? tab.doc.getValue() : bytesToText(node.data), baseName(path));
     }
-  })(editor.getValue(), baseName(progPath || untitledName));
+  };
+  for (const t of new Set([mainTab, active])) {
+    if (!t || (t.path && seen.has(t.path))) continue;
+    if (t.path) seen.add(t.path);
+    scan(t.doc.getValue(), tabName(t));
+  }
   return types;
 }
 
@@ -1071,13 +1091,16 @@ $('rec-dlg').addEventListener('keydown', (e) => {
 });
 
 // ---------------------------------------------------------------- messages
-let errorMarks = [];
+let errorMarks = []; // [doc, line handle]
 function clearErrorMarks() {
-  for (const h of errorMarks) editor.removeLineClass(h, 'background', 'cm-error-line');
+  for (const [doc, h] of errorMarks) doc.removeLineClass(h, 'background', 'cm-error-line');
   errorMarks = [];
 }
+let messageLog = []; // the rows, for Copy: { label, line, text, module }
 function clearMessages() {
   programMessages = 0;
+  messageLog = [];
+  $('msg-copy').disabled = true;
   $('msg-rows').innerHTML = '';
   $('msg-table').hidden = true;
   $('msg-empty').hidden = false;
@@ -1086,8 +1109,9 @@ function clearMessages() {
 }
 // kind: "error" and "warn" (the compiler, runtime errors), or what the program wrote with
 // _ECHO ("echo") and _LOGTRACE / _LOGINFO / _LOGWARN / _LOGERROR ("trace", "info",
-// "logwarn", "logerror"). module is the file for a line in an include file (or in a program
-// started with RUN); a click on the row opens it at that line.
+// "logwarn", "logerror"). module is the file for a line in an include file or module (or in a
+// program started with RUN), named as the program names it; it is empty for the program that
+// was run. A click on the row opens the file at that line.
 const MSG_KINDS = {
   error: ['ERROR', 'error'], warn: ['WARN', 'warn'], echo: ['ECHO', 'echo'], trace: ['TRACE', 'trace'],
   info: ['INFO', 'info'], logwarn: ['WARN', 'warn log'], logerror: ['ERROR', 'error log'],
@@ -1116,17 +1140,15 @@ function addMessage(kind, line, text, module) {
   tr.className = cls;
   const cells = [label, module ? `${module}:${line}` : (line > 0 ? String(line) : ''), text];
   for (const c of cells) { const td = document.createElement('td'); td.textContent = c; tr.appendChild(td); }
-  if (!module && line > 0) {
-    tr.addEventListener('click', () => gotoLine(line));
-    if (kind === 'error') {
-      const h = editor.addLineClass(line - 1, 'background', 'cm-error-line');
-      if (h) errorMarks.push(h);
+  messageLog.push({ label, line, text, module });
+  $('msg-copy').disabled = false;
+  if (line > 0) {
+    tr.addEventListener('click', () => gotoSource(module, line));
+    const t = kind === 'error' && sourceTab(module);
+    if (t) {
+      const h = t.doc.addLineClass(line - 1, 'background', 'cm-error-line');
+      if (h) errorMarks.push([t.doc, h]);
     }
-  } else if (module && line > 0) {
-    tr.addEventListener('click', async () => {
-      await openInclude(module);
-      if (currentTab === 'include') jumpTo(incEditor, line);
-    });
   }
   $('msg-rows').appendChild(tr);
   $('msg-table').hidden = false;
@@ -1138,8 +1160,35 @@ function addMessage(kind, line, text, module) {
   badge.classList.toggle('warn', errs === 0);
   badge.hidden = false;
 }
-function gotoLine(line) {
-  showTab('code');
+
+// A name in the program ($INCLUDE, IMPORT, a message's file) as a path: a relative name is
+// looked up from a program's folder (the main program's by default), as the compiler does.
+function resolveName(name, from = mainTab && mainTab.path) {
+  const rel = name.replaceAll('\\', '/');
+  if (rel.startsWith('/')) return normPath(rel);
+  return joinPath(vfs.fullPath(programFolder(from)), rel);
+}
+// the file a message is about: the program that was run, or the module it names
+function messagePath(module) {
+  if (!module) return runPath;
+  const node = getNode(resolveName(module, runPath));
+  return node && node.type === vfs.FILE ? vfs.fullPath(node) : null;
+}
+// the open tab of a message's file, if it is open
+function sourceTab(module) {
+  if (!module && runTab && tabs.includes(runTab)) return runTab;
+  return findTab(messagePath(module));
+}
+// a message's row was clicked: open its file at the line
+async function gotoSource(module, line) {
+  let t = sourceTab(module);
+  if (!t) {
+    const p = messagePath(module);
+    if (!p) { if (module) await alertBox('File not found', `${module} was not found in the file system (looked for ${resolveName(module, runPath)}).`); return; }
+    t = openFile(p, false);
+    if (!t) return;
+  }
+  showFile(t);
   jumpTo(editor, line);
 }
 function jumpTo(cm, line) {
@@ -1148,8 +1197,42 @@ function jumpTo(cm, line) {
   cm.scrollTo(null, top - cm.getScrollerElement().offsetHeight / 2);
   cm.focus();
 }
-// the code editor in front: the program's, or the include file's on an include tab
-function activeCode() { return currentTab === 'include' && incActive ? incEditor : editor; }
+
+// Copy puts every message on the clipboard as plain text, for a bug report or an AI assistant:
+// each with its file and line, and the text of that line in the source.
+async function copyMessages() {
+  if (!messageLog.length) return;
+  const prog = runPath || (runTab ? runTab.name + ' (not saved)' : '');
+  const texts = new Map(); // path or tab -> its lines
+  const sourceLine = (m) => {
+    const t = sourceTab(m.module);
+    const p = t ? null : messagePath(m.module);
+    const key = t || p;
+    if (!key) return null;
+    if (!texts.has(key)) texts.set(key, (t ? t.doc.getValue() : readTextFile(p) ?? '').split(/\r?\n/));
+    return texts.get(key)[m.line - 1] ?? null;
+  };
+  const out = [`QBJS+ IDE messages${prog ? ' from running ' + prog : ''} (QBasic / QB64 BASIC compiled to JavaScript by QBJS+)`, ''];
+  for (const m of messageLog) {
+    const where = m.module ? messagePath(m.module) || m.module : prog;
+    out.push(`${m.label}${where || m.line > 0 ? ' ' + (where || 'line') + (m.line > 0 ? ':' + m.line : '') : ''}: ${m.text}`);
+    const src = m.line > 0 ? sourceLine(m) : null;
+    if (src && src.trim()) out.push(`    ${m.line} | ${src.trimEnd()}`);
+  }
+  if ($('msg-more')) out.push($('msg-more').lastChild.textContent);
+  try {
+    await navigator.clipboard.writeText(out.join('\n'));
+  } catch {
+    const ta = document.createElement('textarea'); // a page without clipboard permission
+    ta.value = out.join('\n');
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  }
+  flashStatus(`Copied ${messageLog.length} message${messageLog.length === 1 ? '' : 's'}`);
+}
+$('msg-copy').addEventListener('click', copyMessages);
 
 // ---------------------------------------------------------------- outline
 // The right-hand pane of the Code tab lists the program's SUBs, FUNCTIONs, TYPEs, constants,
@@ -1348,17 +1431,17 @@ function renderOutline() {
         b.append(name, x, line);
       } else b.append(name, line);
       b.addEventListener('click', () => {
-        jumpTo(activeCode(), it.line);
+        jumpTo(editor, it.line);
         // on a phone the pane closes, a moment later so that a double-click can still reach it
         clearTimeout(outlineHideTimer);
         if (narrowScreen.matches) outlineHideTimer = setTimeout(() => setOutlineVisible(false), 350);
       });
-      if (it.detail === '$INCLUDE') {
+      if (it.kind === 'import') { // $INCLUDE 'name', or IMPORT alias FROM "path"
         b.title += ' - double-click to open the file';
         b.addEventListener('dblclick', () => {
           clearTimeout(outlineHideTimer);
           if (narrowScreen.matches) setOutlineVisible(false);
-          openInclude(it.name);
+          openNamed(it.detail === '$INCLUDE' ? it.name : it.detail);
         });
       }
       list.appendChild(b);
@@ -1369,7 +1452,7 @@ function renderOutline() {
 
 // highlights the last item at or above the cursor (usually the SUB or FUNCTION it is in)
 function markOutlineCursor() {
-  const cur = activeCode().getCursor().line + 1;
+  const cur = editor.getCursor().line + 1;
   let best = null;
   for (const b of $('outline-list').querySelectorAll('.ol-item')) {
     b.classList.remove('active');
@@ -1381,21 +1464,19 @@ function markOutlineCursor() {
 
 let outlineHideTimer = null;
 
-// Double-click on an $INCLUDE in the outline: open the file in an include tab. A relative name
-// is looked up from the program's folder, as the compiler does (names ignore case).
-async function openInclude(name) {
-  const rel = name.replaceAll('\\', '/');
-  const folder = vfs.fullPath(programFolder(progPath));
-  const want = rel.startsWith('/') ? normPath(rel) : joinPath(folder, rel);
+// Double-click on an $INCLUDE or IMPORT in the outline: open the file in a tab. A relative
+// name is looked up from the main program's folder, as the compiler does (names ignore case).
+async function openNamed(name, from) {
+  const want = resolveName(name, from);
   const node = getNode(want);
   if (!node || node.type !== vfs.FILE) {
     await alertBox('File not found', `${name} was not found in the file system (looked for ${want}). Add it on the Files tab.`);
-    return;
+    return null;
   }
-  openIncludeTab(vfs.fullPath(node));
+  return openFile(vfs.fullPath(node));
 }
 
-const refreshOutline = debounce(() => { outline.items = parseOutline(activeCode().getValue()); renderOutline(); }, 300);
+const refreshOutline = debounce(() => { outline.items = parseOutline(editor.getValue()); renderOutline(); }, 300);
 
 function setOutlineVisible(show) {
   if (show && narrowScreen.matches && !$('watch').hidden) setWatchVisible(false);
@@ -1403,20 +1484,18 @@ function setOutlineVisible(show) {
   $('btn-outline').setAttribute('aria-pressed', String(show));
   if (!narrowScreen.matches) store.set('outline', show);
   editor.refresh();
-  incEditor.refresh();
 }
 
-for (const cm of [editor, incEditor]) {
-  cm.on('changes', () => { if (activeCode() === cm) refreshOutline(); });
-  cm.on('cursorActivity', debounce(() => { if (activeCode() === cm) markOutlineCursor(); }, 100));
-}
+editor.on('changes', () => refreshOutline());
+editor.on('swapDoc', () => refreshOutline());
+editor.on('cursorActivity', debounce(() => markOutlineCursor(), 100));
 $('outline-filter').addEventListener('input', renderOutline);
 $('outline-filter').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.target.value = ''; renderOutline(); } });
 $('outline-close').addEventListener('click', () => setOutlineVisible(false));
 $('btn-outline').addEventListener('click', () => {
   const show = $('outline').hidden;
   setOutlineVisible(show);
-  if (show && currentTab !== 'include') showTab('code');
+  if (show && active && currentTab !== 'edit') showTab('edit');
 });
 setOutlineVisible(!narrowScreen.matches && store.get('outline', true));
 refreshOutline.flush();
@@ -1441,17 +1520,36 @@ function setRunLabel(state, name) {
   $('run-file').hidden = !name;
 }
 
-// Restart runs the last program again as it was run (Run, Debug or Step). Its text is read
-// again (the editor, or the file for a program run from the Files tab), so a change made since
-// it stopped is included.
-let lastRun = null;  // [source, path, mode] as runProgram was called
+// Run starts the main program. Restart runs the last program again as it was run (Run, Debug
+// or Step); its text is read again (from its tab, or the file for a program run from the Files
+// tab), so a change made since it stopped is included.
+let lastRun = null;  // { tab, source, path, mode } as it was started
 let runDone = null;  // settles when the current run has finished
+let runTab = null;   // the tab of the program running or run last (null: run from the Files tab)
+let runPath = null;  // its file (null: not saved)
 
+// The program Run starts: the main program; with none, the .bas file in the editor becomes it
+function runTarget() {
+  if (!mainTab && isProgram(active)) setMain(active);
+  return mainTab;
+}
 // mode: "run", "debug" (stop at breakpoints) or "step" (debug, stopping at the first line)
-function runProgram(source, path, mode = 'run') {
+function runProgram(mode = 'run') {
   if (isRunning() || ut.run) return;
-  lastRun = [source, path, mode];
-  runDone = runProgramNow(source, path, mode);
+  const t = runTarget();
+  if (!t) { flashStatus('Open a .bas program to run it'); showTab('files'); return; }
+  return startRun({ tab: t, source: t.doc.getValue(), path: t.path, mode });
+}
+// Run on the Files tab: the file as it is in its tab if it is open, as saved otherwise
+function runFile(path) {
+  const t = findTab(path);
+  if (t) return startRun({ tab: t, source: t.doc.getValue(), path: t.path, mode: 'run' });
+  return startRun({ tab: null, source: readTextFile(path) ?? '', path: normPath(path), mode: 'run' });
+}
+function startRun(r) {
+  if (isRunning() || ut.run) return;
+  lastRun = r;
+  runDone = runProgramNow(r);
   return runDone;
 }
 
@@ -1461,18 +1559,21 @@ async function restartProgram() {
     QBRunner.stop();
     await runDone;
   }
-  const [source, path, mode] = lastRun;
-  runProgram(source === undefined ? undefined : readTextFile(path) ?? source, path, mode);
+  const r = lastRun;
+  const t = r.tab && tabs.includes(r.tab) ? r.tab : findTab(r.path);
+  if (t) startRun({ ...r, tab: t, source: t.doc.getValue(), path: t.path });
+  else startRun({ ...r, source: (r.path && readTextFile(r.path)) ?? r.source });
 }
 
-async function runProgramNow(source, path, mode) {
-  if (source === undefined) { source = editor.getValue(); path = progPath; }
-  const name = path || untitledName;
+async function runProgramNow({ tab, source, path, mode }) {
+  runTab = tab;
+  runPath = path;
+  const name = path || tab.name;
   setRunLabel('Running:', name);
   if (mode !== 'run') startDebug();
   lastRunFailed = false;
   // A program started by RUN "name" is compiled and run by QBRunner too; label is its path,
-  // shown with its messages, and is empty for the program in the editor.
+  // shown with its messages, and is empty for the program that was started here.
   const running = QBRunner.run({
     source, path,
     debug: !!debug,
@@ -1561,10 +1662,10 @@ function debugProgram(js, path, cwd, stepFirst) {
   sendBreakpoints();
   if (stepFirst) QB.dbgStepNext();
 }
-// the breakpoints of a file: from its editor if it is open, otherwise as saved
+// the breakpoints of a file ("": the program run, not saved): from its tab if it is open,
+// otherwise as saved
 function fileBreakpoints(path) {
-  if (path === (progPath || '')) return docBreakpoints(editor.getDoc());
-  const t = incTabs.find((x) => x.path === path);
+  const t = path ? findTab(path) : runTab;
   return t ? docBreakpoints(t.doc) : bpSaved.get(path) || [];
 }
 function sendBreakpoints() {
@@ -1579,17 +1680,19 @@ function debugPaused({ line, file, evalFn, scope }) {
   debug.pauseId = (debug.pauseId || 0) + 1;
   clearTimeout(debug.stepTimer);
   const path = debug.files.get(file) ?? '';
-  let cm = editor;
-  if (path !== (progPath || '') && getNode(path)) { openIncludeTab(path); cm = incEditor; }
-  else showTab('code');
-  if (narrowScreen.matches && !$('outline').hidden) setOutlineVisible(false); // it would cover the line
-  const doc = cm.getDoc();
+  // the file's tab, opened if needed
+  const t = path ? findTab(path) || (getNode(path) ? openFile(path, false) : null) : runTab && tabs.includes(runTab) ? runTab : null;
   clearDebugMark();
-  const handle = doc.addLineClass(line - 1, 'background', 'cm-debug-line');
-  doc.addLineClass(handle, 'gutter', 'cm-debug-gutter');
-  debug.mark = { doc, handle };
-  jumpTo(cm, line);
-  debug.where = (path ? baseName(path) : untitledName) + ':' + line;
+  if (t) {
+    showFile(t);
+    if (narrowScreen.matches && !$('outline').hidden) setOutlineVisible(false); // it would cover the line
+    const doc = t.doc;
+    const handle = doc.addLineClass(line - 1, 'background', 'cm-debug-line');
+    doc.addLineClass(handle, 'gutter', 'cm-debug-gutter');
+    debug.mark = { doc, handle };
+    jumpTo(editor, line);
+  }
+  debug.where = (path ? baseName(path) : runTab ? runTab.name : '') + ':' + line;
   // the Watch pane opens on the first stop, unless it was closed while debugging
   if ($('watch').hidden && !watchState.userClosed && !narrowScreen.matches) setWatchVisible(true);
   renderWatch();
@@ -1624,15 +1727,15 @@ function debugPause() {
 }
 function startDebugging(step) {
   if (isRunning()) return;
-  runProgram(undefined, undefined, step ? 'step' : 'debug');
+  runProgram(step ? 'step' : 'debug');
 }
 $('btn-debug').addEventListener('click', () => startDebugging(false));
 $('btn-continue').addEventListener('click', () => debugResume('continue'));
 $('btn-step').addEventListener('click', () => debugResume('step'));
 $('btn-pause').addEventListener('click', debugPause);
-for (const cm of [editor, incEditor]) {
-  cm.on('gutterClick', (cm, line, gutter) => { if (gutter === BP_GUTTER || gutter === 'CodeMirror-linenumbers') toggleBreakpoint(cm, line); });
-}
+editor.on('gutterClick', (cm, line, gutter) => {
+  if (basicInEditor() && (gutter === BP_GUTTER || gutter === 'CodeMirror-linenumbers')) toggleBreakpoint(cm, line);
+});
 
 // ---------------------------------------------------------------- watch
 // The Watch pane, right of the code editor like the outline, lists the variables while the
@@ -1658,7 +1761,6 @@ function setWatchVisible(show, byUser = false) {
   if (byUser && !show && debug) watchState.userClosed = true;
   if (byUser && !narrowScreen.matches) store.set('watch', show);
   editor.refresh();
-  incEditor.refresh();
   if (show) renderWatch();
 }
 $('watch-close').addEventListener('click', () => setWatchVisible(false, true));
@@ -1667,7 +1769,7 @@ narrowScreen.addEventListener('change', () => { if (narrowScreen.matches && !$('
 $('btn-watch').addEventListener('click', () => {
   const show = $('watch').hidden;
   setWatchVisible(show, true);
-  if (show && currentTab !== 'include') showTab('code');
+  if (show && active && currentTab !== 'edit') showTab('edit');
 });
 setWatchVisible(!narrowScreen.matches && store.get('watch', false));
 
@@ -2088,9 +2190,9 @@ function toggleTestRow(id, open) {
   renderTests();
 }
 
-async function openTestSource(path, line) {
-  await openFromFiles(path);
-  if (progPath === normPath(path) && line > 0) jumpTo(editor, line);
+function openTestSource(path, line) {
+  const t = openFile(path);
+  if (t && line > 0) jumpTo(editor, line);
 }
 
 // The right-hand pane: a test's output and result, or a summary of the tests under a row
@@ -2121,7 +2223,7 @@ function renderTestOutput() {
       a.textContent = ` (${r.error.file ? r.error.file + ':' : 'line '}${r.error.line})`;
       a.addEventListener('click', (e) => {
         e.preventDefault();
-        if (r.error.file) openInclude(r.error.file).then(() => { if (currentTab === 'include') jumpTo(incEditor, r.error.line); });
+        if (r.error.file) openNamed(r.error.file, path).then((t) => { if (t) jumpTo(editor, r.error.line); });
         else openTestSource(path, r.error.line);
       });
       res.appendChild(a);
@@ -2342,17 +2444,14 @@ addEventListener('keydown', (e) => {
     e.stopPropagation();
     if (QB.dbgPaused()) debugResume('step');
     else startDebugging(true);
-  } else if (e.key === 'F9' && !mod && (currentTab === 'code' || currentTab === 'include')) { // QBasic's Toggle Breakpoint
+  } else if (e.key === 'F9' && !mod && currentTab === 'edit' && basicInEditor()) { // QBasic's Toggle Breakpoint
     e.preventDefault();
     e.stopPropagation();
-    const cm = activeCode();
-    toggleBreakpoint(cm, cm.getCursor().line);
+    toggleBreakpoint(editor, editor.getCursor().line);
   } else if (mod && key === 's') {
     e.preventDefault();
-    if (currentTab === 'fileeditor') saveFileEditor();
-    else if (currentTab === 'records') saveRecordFile();
-    else if (currentTab === 'include' && incActive) saveInclude(incActive, e.shiftKey);
-    else saveProgram(e.shiftKey);
+    if (currentTab === 'records') saveRecordFile();
+    else if (active) saveTab(active, e.shiftKey);
   }
 }, true);
 
@@ -2384,17 +2483,18 @@ function renderFiles() {
     const p = vfs.fullPath(f);
     const ext = extOf(p);
     const actions = [];
-    if (ext === 'bas') {
-      actions.push(['Run', () => runFromFiles(p)]);
-      actions.push(['Open', () => openFromFiles(p)]);
-    } else if (!looksBinary(f.data)) {
-      actions.push(['Edit', () => openFileEditor(p)]);
-    }
+    const t = findTab(p);
+    const canOpen = isBasic(p) || !looksBinary(f.data);
+    if (ext === 'bas') actions.push(['Run', () => runFromFiles(p)]);
+    if (canOpen) actions.push(['Open', () => openFile(p)]);
+    if (ext === 'bas') actions.push(['Set as Main Program', () => { const m = openFile(p, false); if (m) setMain(m); }, false, !!t && t === mainTab]);
     if (!['bas', 'bi', 'bm'].includes(ext)) actions.push(['Record Editor', () => openRecordEditor(p)]);
     actions.push(['Download', () => downloadBlob(new Blob([f.data]), f.name)]);
     actions.push(['Rename', () => renameNode(f)]);
     actions.push(['Delete', () => deleteNode(f), true]);
-    rows.appendChild(fileRow(f.name, p === progPath ? 'file current' : 'file', fmtSize(f.data.byteLength), actions));
+    // a file open in a tab is highlighted, the main program marked; a click on the name opens it
+    const kind = 'file' + (t ? ' open' : '') + (t && t === mainTab ? ' main' : '');
+    rows.appendChild(fileRow(f.name, kind, fmtSize(f.data.byteLength), actions, canOpen ? () => openFile(p) : null));
   }
   $('fs-empty').hidden = dirs.length + files.length > 0;
 }
@@ -2405,7 +2505,10 @@ function fileRow(name, kind, size, actions, onNameClick) {
   const span = document.createElement('span');
   span.className = 'fs-name ' + kind;
   span.textContent = name;
-  if (kind.includes('current')) span.title = 'Open in the editor';
+  if (kind.startsWith('file') && onNameClick) {
+    span.classList.add('link');
+    span.title = kind.includes('main') ? 'The main program (Run starts it). Click to show it.' : kind.includes('open') ? 'Open in a tab. Click to show it.' : 'Click to open it in a tab';
+  }
   if (onNameClick) span.addEventListener('click', onNameClick);
   tdName.appendChild(span);
   const tdSize = document.createElement('td');
@@ -2502,17 +2605,9 @@ document.addEventListener('pointerdown', (e) => {
 window.addEventListener('resize', () => closeFileMenu());
 document.addEventListener('scroll', (e) => { if (fsMenu && !fsMenu.menu.contains(e.target)) placeFileMenu(); }, true);
 
-async function openFromFiles(p) {
+function runFromFiles(p) {
   if (isRunning()) return;
-  if (normPath(p) !== progPath && !(await confirmDiscard())) return;
-  if (normPath(p) === progPath && isDirty() &&
-      !(await confirmBox('Reload file?', `Discard your unsaved edits and reload ${p}?`, 'Reload', true))) { showTab('code'); return; }
-  openProgram(p);
-}
-async function runFromFiles(p) {
-  if (isRunning()) return;
-  if (normPath(p) === progPath) { runProgram(); return; }
-  runProgram(readTextFile(p) ?? '', normPath(p));
+  runFile(p);
 }
 
 function remapPath(oldP, newP, p) {
@@ -2532,12 +2627,13 @@ async function renameNode(node) {
   if (!name || name === node.name) return;
   vfs.renameNode(node, name);
   const newPath = vfs.fullPath(node);
-  progPath = remapPath(oldPath, newPath, progPath);
-  fePath = remapPath(oldPath, newPath, fePath);
-  for (const t of incTabs) { t.path = remapPath(oldPath, newPath, t.path); incLabel(t); }
+  for (const t of tabs) { t.path = remapPath(oldPath, newPath, t.path); labelTab(t); }
+  syncMode(); // a file renamed to another kind (.txt to .bas, say)
+  runPath = remapPath(oldPath, newPath, runPath);
+  if (lastRun) lastRun.path = remapPath(oldPath, newPath, lastRun.path);
   if (rec) { rec.path = remapPath(oldPath, newPath, rec.path); $('rec-path').textContent = rec.path; setRecordDirty(rec.dirty); }
   fsCwd = remapPath(oldPath, newPath, fsCwd);
-  updateTitle(); updateFileEditorLabel(); saveBuffer();
+  updateTitle(); saveTabs();
   renderFiles();
 }
 
@@ -2548,16 +2644,19 @@ function removeTree(node) {
   } else vfs.removeFile(node);
 }
 
+// After p (a file, a folder or "/" for everything) was deleted: the tabs of its files close,
+// except one with unsaved edits, which stays open, now not saved anywhere
 function forgetPath(p) {
-  if (progPath && (progPath === p || progPath.startsWith(p + '/'))) {
-    untitledName = baseName(progPath);
-    progPath = null;
-    savedText = '';  // the text is no longer saved anywhere
-    updateTitle(); saveBuffer();
+  for (const t of [...tabs]) {
+    if (!under(t.path, p)) continue;
+    if (!tabDirty(t)) { closeTab(t, true); continue; }
+    t.name = baseName(t.path);
+    t.path = null;
+    t.saved = '';
+    labelTab(t);
   }
-  if (fePath && (fePath === p || fePath.startsWith(p + '/'))) closeFileEditor(true);
-  for (const t of [...incTabs]) if (t.path === p || t.path.startsWith(p + '/') || p === '/') closeIncludeTab(t, true);
-  if (rec && (rec.path === p || rec.path.startsWith(p + '/') || p === '/')) closeRecordEditor(true);
+  updateTitle(); saveTabs();
+  if (rec && under(rec.path, p)) closeRecordEditor(true);
 }
 
 async function deleteNode(node) {
@@ -2594,9 +2693,7 @@ $('fs-newfile').addEventListener('click', async () => {
   vfs.createFile(name, dir);
   const p = joinPath(fsCwd, name);
   renderFiles();
-  // a new program is only created, not opened: the program in the editor stays (use Open)
-  if (extOf(p) === 'bas') flashStatus('Created ' + p);
-  else openFileEditor(p);
+  openFile(p); // in a tab of its own (a new .bas file becomes the main program if there is none)
 });
 
 async function addFiles(fileList, destPath) {
@@ -2681,7 +2778,6 @@ $('fs-clear').addEventListener('click', async () => {
   if (!(await confirmBox('Clear All', msg, 'Delete All', true))) return;
   vfs.reset();
   forgetPath('/');
-  if (progPath === null && fePath) closeFileEditor(true);
   fsCwd = '/';
   renderFiles();
 });
@@ -2700,16 +2796,21 @@ function updateBackendUI() {
     : 'Files are stored in this browser only.';
 }
 
-// After the VFS has been replaced. A program without unsaved edits shows its file's new text;
-// one with edits keeps them (and is unsaved if its file is gone).
-function reconcileProgram() {
-  if (!progPath) return;
-  if (!getNode(progPath)) { forgetPath(progPath); return; }
-  const text = readTextFile(progPath) ?? '';
-  if (text === savedText) return;
-  if (!isDirty()) { const c = editor.getCursor(); editor.setValue(text); editor.setCursor(c); }
-  savedText = text;
-  updateTitle(); saveBuffer();
+// After the VFS has been replaced (the other storage): a tab without unsaved edits shows its
+// file's new text, or closes if there is no such file there; one with edits keeps them (and is
+// unsaved if its file is gone).
+function reconcileTabs() {
+  for (const t of [...tabs]) {
+    if (!t.path) continue;
+    const node = getNode(t.path);
+    if (!node || node.type !== vfs.FILE) { forgetPath(t.path); continue; }
+    const text = bytesToText(node.data);
+    if (text === t.saved) continue;
+    if (!tabDirty(t)) setKeepingCursor(t.doc, text);
+    t.saved = text;
+    labelTab(t);
+  }
+  updateTitle(); saveTabs();
 }
 
 let switching = false;
@@ -2735,9 +2836,7 @@ async function switchBackend(to, pickNew) {
       if (!(await folderExists(handle))) { await forgetMissingFolder(handle); return; }
     }
     if (to === backend && handle === folder) return;
-    // the other editors show files that may not exist in the new place
-    await closeFileEditor(); if (fePath) return;
-    for (const t of [...incTabs]) { await closeIncludeTab(t); if (incTabs.includes(t)) return; }
+    // the record editor shows a file that may not exist in the new place (tabs: reconcileTabs)
     await closeRecordEditor(); if (rec) return;
 
     stopWatching();
@@ -2757,7 +2856,7 @@ async function switchBackend(to, pickNew) {
     if (backend === 'local') startWatching(); else stopWatching();
     if (to === 'local') dbPut(folder, DB_FOLDER).catch((e) => console.warn('Could not remember the folder', e));
     fsCwd = '/';
-    reconcileProgram();
+    reconcileTabs();
     flashStatus(backend === 'local' ? 'Using the folder ' + folder.name : 'Using browser storage');
   } finally {
     switching = false;
@@ -2915,30 +3014,20 @@ async function reloadAsked(path) {
     okText: 'Reload', cancelText: 'Keep My Edits', danger: true,
   }));
 }
+// cm: an editor or a document
 function setKeepingCursor(cm, text) { const c = cm.getCursor(); cm.setValue(text); cm.setCursor(c); }
 
 async function reloadEditors(p) {
   const node = exactNode(p);
   if (!node || node.type !== vfs.FILE) return;
   const text = bytesToText(node.data);
-  if (progPath === p && text !== savedText) {
-    if (!isDirty() || await reloadAsked(p)) setKeepingCursor(editor, text);
-    savedText = text;
-    updateTitle(); saveBuffer();
-  }
-  if (fePath === p && text !== feSaved) {
-    if (fileEditor.getValue() === feSaved || await reloadAsked(p)) setKeepingCursor(fileEditor, text);
-    feSaved = text;
-    updateFileEditorLabel();
-  }
-  for (const t of incTabs) {
+  for (const t of tabs) {
     if (t.path !== p || text === t.saved) continue;
-    if (!incDirty(t) || await reloadAsked(p)) {
-      if (incEditor.getDoc() === t.doc) setKeepingCursor(incEditor, text); else t.doc.setValue(text);
-    }
+    if (!tabDirty(t) || await reloadAsked(p)) setKeepingCursor(t.doc, text);
     t.saved = text;
-    incLabel(t);
+    labelTab(t);
   }
+  saveTabs();
   if (rec && rec.path === p && (!rec.dirty || await reloadAsked(p))) {
     rec.data = new Uint8Array(node.data.slice(0));
     rec.length = node.data.byteLength;
@@ -2950,12 +3039,10 @@ async function reloadEditors(p) {
 
 // Editors showing a file deleted in the folder stay open, now unsaved: Save writes it again.
 function editorsLostFile(p) {
-  const under = (q) => q && (q === p || q.startsWith(p + '/'));
   let any = false;
-  if (under(progPath)) { savedText = ''; any = true; updateTitle(); saveBuffer(); }
-  if (under(fePath)) { feSaved = ''; any = true; updateFileEditorLabel(); }
-  for (const t of incTabs) if (under(t.path)) { t.saved = ''; any = true; incLabel(t); }
-  if (rec && under(rec.path)) { setRecordDirty(true); any = true; }
+  for (const t of tabs) if (under(t.path, p)) { t.saved = ''; any = true; labelTab(t); }
+  if (any) { updateTitle(); saveTabs(); }
+  if (rec && under(rec.path, p)) { setRecordDirty(true); any = true; }
   if (any) flashStatus(`${p} was deleted in the folder: Save to keep it`);
 }
 
@@ -3094,10 +3181,10 @@ function capitalizeEditorLine(cm, n, keepAt = -1) {
   capBusy = false;
 }
 
-// Used by the program editor and the include editor
+// Used by the editor, for BASIC files only
 function attachKeywordCaps(ed) {
 ed.on('changes', (cm, changes) => {
-  if (!capKeywords || capBusy) return;
+  if (!capKeywords || capBusy || cm.getOption('mode') !== 'qbjs') return;
   const cur = cm.getCursor();
   for (const ch of changes) {
     if (!ch.origin || ch.origin === 'setValue' || ch.origin === 'undo' || ch.origin === 'redo') continue;
@@ -3121,7 +3208,6 @@ ed.on('cursorActivity', (cm) => {
 });
 }
 attachKeywordCaps(editor);
-attachKeywordCaps(incEditor);
 
 // ---------------------------------------------------------------- display settings
 function applyHue(h) { document.documentElement.style.setProperty('--crt-h', h); }
@@ -3147,18 +3233,8 @@ $('caps-toggle').addEventListener('change', (e) => { capKeywords = e.target.chec
   startWatching();
   if (!folder && canUseFolders) folder = await dbGet(DB_FOLDER).catch(() => null) || null;
   updateBackendUI();
-  const buf = store.get('buffer', null);
-  if (buf && typeof buf.text === 'string') {
-    editor.setValue(buf.text);
-    editor.clearHistory();
-    progPath = buf.path && getNode(buf.path) ? normPath(buf.path) : null;
-    untitledName = buf.untitledName || (buf.path ? baseName(buf.path) : 'untitled.bas');
-    savedText = progPath ? (readTextFile(progPath) ?? '') : (buf.path ? '' : (buf.savedText ?? ''));
-  } else {
-    setProgram(STARTER, null, 'hello.bas');
-  }
-  updateTitle();
+  restoreTabs();
+  showTab('files'); // the Files tab is the one shown first
   updateRunState(true);
-  editor.focus();
 })();
 })();

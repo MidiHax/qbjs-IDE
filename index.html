@@ -24,13 +24,11 @@
 
 <nav class="app-bar">
   <div class="app-tabs" role="tablist" aria-label="IDE views">
-    <button type="button" class="crt-btn app-tab" role="tab" data-tab="code" aria-selected="true">Code</button>
+    <button type="button" class="crt-btn app-tab" role="tab" data-tab="files" aria-selected="true">Files</button>
     <button type="button" class="crt-btn app-tab" role="tab" data-tab="output" aria-selected="false">Output</button>
     <button type="button" class="crt-btn app-tab" role="tab" data-tab="messages" aria-selected="false">Messages <span id="msg-count" class="app-count" hidden></span></button>
-    <button type="button" class="crt-btn app-tab" role="tab" data-tab="files" aria-selected="false">Files</button>
     <button type="button" class="crt-btn app-tab" role="tab" data-tab="tests" aria-selected="false">Unit Tests <span id="ut-count" class="app-count" hidden></span></button>
     <button type="button" class="crt-btn app-tab" role="tab" data-tab="info" aria-selected="false">Info</button>
-    <button type="button" class="crt-btn app-tab" role="tab" data-tab="fileeditor" aria-selected="false" hidden><span id="fileeditor-label"></span></button>
     <button type="button" class="crt-btn app-tab" role="tab" data-tab="records" aria-selected="false" hidden title="Record Editor"><span id="records-label"></span></button>
   </div>
   <div class="app-actions">
@@ -44,13 +42,13 @@
     </span>
     <span id="sep-run" class="app-sep" aria-hidden="true"></span>
     <button type="button" id="btn-file" class="crt-btn app-icon-btn" title="File: New, Save, Save As, Download, Open" aria-label="File" aria-haspopup="menu" aria-expanded="false"><svg class="app-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 4.5A1.5 1.5 0 0 1 5.5 3H16l4 4v11.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5z"/><path d="M8 3v5h7V3M7.5 20v-6h9v6"/></svg><span class="app-caret" aria-hidden="true">&#9662;</span></button>
-    <!-- the File menu's commands: the menu clicks these, which keep their own state (disabled while running) -->
+    <!-- the File menu's commands: the menu clicks these, which keep their own state (disabled while running). They act on the file in the editor. -->
     <span id="file-commands" hidden>
-      <button type="button" id="btn-new" title="Start a new program">New</button>
+      <button type="button" id="btn-new" title="Start a new program in a tab of its own">New</button>
       <button type="button" id="btn-save" title="Save to the virtual file system (Ctrl+S)">Save</button>
       <button type="button" id="btn-saveas" title="Save to the virtual file system under a new name (Ctrl+Shift+S)">Save As</button>
       <button type="button" id="btn-download" title="Download the program as a .bas file">Download</button>
-      <button type="button" id="btn-open" title="Open a .bas file from your computer into the editor">Open</button>
+      <button type="button" id="btn-open" title="Open a file from your computer in a new tab">Open</button>
     </span>
     <span class="app-sep" aria-hidden="true"></span>
     <button type="button" id="btn-outline" class="crt-btn app-icon-btn" aria-pressed="true" title="Outline: SUBs, FUNCTIONs, TYPEs, constants, labels and imports" aria-label="Outline"><svg class="app-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="5" cy="5" r="1.6" fill="currentColor"/><path d="M9.5 5H20"/><circle cx="10" cy="12" r="1.6" fill="currentColor"/><path d="M14 12h6"/><circle cx="10" cy="19" r="1.6" fill="currentColor"/><path d="M14 19h6M5 7.5V19h2.5M5 12h2.5"/></svg></button>
@@ -59,11 +57,15 @@
 </nav>
 
 <main class="app-main">
-  <!-- Code -->
-  <section class="app-panel crt-panel" id="panel-code" role="tabpanel">
+  <!-- Editor: the file of the file tab in front (tabs opened from Files, the outline, ...) -->
+  <section class="app-panel crt-panel" id="panel-edit" role="tabpanel" hidden>
     <div class="app-subbar">
       <span class="crt-label">Editing:</span>
-      <span id="code-file" class="crt-badge app-file-name" title="The program in the editor">untitled.bas</span>
+      <span id="code-file" class="crt-badge app-file-name"></span>
+      <span class="app-grow"></span>
+      <span class="crt-label">Main program:</span>
+      <span id="main-file" class="crt-badge app-file-name"></span>
+      <button type="button" id="btn-setmain" class="crt-btn" title="Make this file the main program, the one Run starts" hidden>Set as Main</button>
     </div>
     <div class="app-code">
       <div id="editor" class="app-editor"></div>
@@ -89,17 +91,6 @@
     </div>
   </section>
 
-  <!-- Include file (tabs opened from the outline) -->
-  <section class="app-panel crt-panel" id="panel-include" role="tabpanel" hidden>
-    <div class="app-subbar">
-      <span class="crt-label">Editing:</span>
-      <span id="inc-file" class="crt-badge app-file-name" title="The include file in the editor"></span>
-    </div>
-    <div class="app-code">
-      <div id="inc-editor" class="app-editor"></div>
-    </div>
-  </section>
-
   <!-- Output -->
   <section class="app-panel crt-panel" id="panel-output" role="tabpanel" hidden>
     <div class="app-subbar">
@@ -115,6 +106,10 @@
 
   <!-- Messages -->
   <section class="app-panel crt-panel" id="panel-messages" role="tabpanel" hidden>
+    <div class="app-subbar">
+      <span class="app-grow"></span>
+      <button type="button" id="msg-copy" class="crt-btn" title="Copy every message as text, with its file, line and source line (to paste into a bug report or an AI assistant)" disabled>Copy</button>
+    </div>
     <div class="app-scroll">
       <p id="msg-empty" class="app-empty">No messages. Compiler warnings, runtime errors and what the program writes with <code>_ECHO</code>, <code>_LOGINFO</code>, <code>_LOGWARN</code>, <code>_LOGERROR</code> and <code>_LOGTRACE</code> appear here.</p>
       <table class="crt-table" id="msg-table" hidden>
@@ -129,7 +124,7 @@
   </section>
 
   <!-- Files -->
-  <section class="app-panel crt-panel" id="panel-files" role="tabpanel" hidden>
+  <section class="app-panel crt-panel" id="panel-files" role="tabpanel">
     <div class="app-subbar">
       <button type="button" id="fs-up" class="crt-btn" title="Up one folder">&#8593;</button>
       <span id="fs-path" class="crt-badge">/</span>
@@ -258,16 +253,6 @@
     </div>
   </section>
 
-  <!-- File editor (opened from Files) -->
-  <section class="app-panel crt-panel" id="panel-fileeditor" role="tabpanel" hidden>
-    <div class="app-subbar">
-      <span id="fileeditor-path" class="crt-badge"></span>
-      <span class="app-grow"></span>
-      <button type="button" id="fe-save" class="crt-btn crt-btn-primary">Save File</button>
-      <button type="button" id="fe-close" class="crt-btn">Close</button>
-    </div>
-    <div id="file-editor" class="app-editor"></div>
-  </section>
 </main>
 
 <footer class="crt-footer app-footer">

@@ -34,17 +34,20 @@ code { color: var(--crt-acc-br); }
   box-shadow: none; transform: translate(1px, 1px);
   color: var(--crt-acc-lt); background: var(--crt-bg-head);
 }
-/* include tabs (opened from the outline): amber, so they stand apart from the standard tabs */
-.app-tab-inc {
+/* file tabs (the files open in the editor): amber, so they stand apart from the standard tabs */
+.app-tab-file {
   gap: 6px; padding: 0 6px 0 10px; text-transform: none; letter-spacing: .02em;
   color: var(--crt-led);
   background: color-mix(in srgb, var(--crt-led) 14%, var(--crt-btn-face));
 }
-.app-tab-inc:hover { color: color-mix(in srgb, var(--crt-led) 70%, #fff); }
-.app-tab.app-tab-inc[aria-selected="true"] {
+.app-tab-file:hover { color: color-mix(in srgb, var(--crt-led) 70%, #fff); }
+.app-tab.app-tab-file[aria-selected="true"] {
   color: color-mix(in srgb, var(--crt-led) 70%, #fff);
   background: color-mix(in srgb, var(--crt-led) 26%, var(--crt-bg-head));
 }
+.app-tab-main .app-tab-name { font-weight: 700; }
+/* a plain-text file has no outline */
+.app-plain #outline { display: none; }
 .app-tab-x { padding: 0 4px; font-size: 15px; line-height: 1; opacity: .65; }
 .app-tab-x:hover { opacity: 1; color: var(--crt-danger); }
 .app-count {
@@ -278,6 +281,10 @@ button.w-row .w-val { color: var(--crt-ink-3); }
 .fs-name { color: var(--crt-ink); word-break: break-all; }
 .fs-name.dir { color: var(--crt-acc-br); cursor: pointer; }
 .fs-name.dir:hover { text-decoration: underline; }
+.fs-name.link { cursor: pointer; }
+.fs-name.link:hover { text-decoration: underline; }
+.fs-name.open { color: var(--crt-led); }
+.fs-name.main::before { content: 'B6  '; }
 .fs-menu-btn.crt-btn { height: 22px; padding: 0 8px; font-size: 11px; white-space: nowrap; }
 .fs-menu-btn[aria-expanded="true"] { color: var(--crt-acc-lt); }
 .fs-menu { position: fixed; z-index: 50; min-width: 140px; font-size: 13px; }
