@@ -1,0 +1,18 @@
+c1.bas:
+
+boot: State.Room = 7
+main: gs.room = 7  State.Room = 7
+main: names: 3 Ireena Strahd
+main: score = 42
+Move: visits is not SHARED here: 0
+main: after Move, gs.room = 3  turns = 1
+main: a copy is a copy: 3  99
+main: passed by reference: 13
+main: visits = 5
+
+c2.bas (Messages tab: type, line, message):
+
+ERROR  4   COMMON gs is STRING here but GAMESTATE in state.bas, line 3
+ERROR  5   Named COMMON blocks (COMMON /name/) are not supported
+ERROR  7   Duplicate definition: total is a COMMON variable
+ERROR  10  COMMON must be outside a SUB/FUNCTION
