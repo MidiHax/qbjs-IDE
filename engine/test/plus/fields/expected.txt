@@ -1,0 +1,16 @@
+f1.bas
+Hall 3  4
+north doorsouth door
+ 3  5  150.25
+text with a.dot and p.nothing in it
+ 42
+Show: Hall 2
+Hall at 3, 4
+
+f2.bas: the compile stops with these errors, on the Messages tab:
+5   TYPE PLACE has no field 'nmae' (p.nmae)
+6   TYPE POS has no field 'z' (p.at.z)
+7   TYPE DOOR has no field 'lable' (places(1).doors(2).lable)
+8   TYPE DOOR has no field 'trget' (d.trget)
+10  TYPE PLACE has no field 'size' (p.size)
+14  TYPE PLACE has no field 'title' (q.title)
