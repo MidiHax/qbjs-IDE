@@ -57,6 +57,9 @@ code { color: var(--crt-acc-br); }
 .app-count.warn { background: var(--crt-led); }
 /* tasks are notes, not problems: the accent colour */
 .app-count.note { background: var(--crt-acc); }
+.app-fontsize { display: inline-flex; gap: 2px; }
+.app-fontsize .crt-btn { height: 24px; padding: 0 8px; font-size: 12px; }
+#btn-font-reset { min-width: 48px; font-variant-numeric: tabular-nums; text-transform: none; }
 .app-sep { width: 1px; height: 22px; background: var(--crt-line); margin: 0 4px; }
 
 /* ---------- panels ---------- */
@@ -85,7 +88,7 @@ code { color: var(--crt-acc-br); }
 .app-editor { flex: 1; min-height: 0; position: relative; }
 .app-editor .CodeMirror {
   position: absolute; inset: 0; height: auto;
-  font-family: var(--crt-font-body); font-size: 15px; line-height: 1.45;
+  font-family: var(--crt-font-body); font-size: var(--editor-font-size, 15px); line-height: 1.45;
   background: var(--crt-bg-well); color: var(--crt-ink-2);
 }
 .CodeMirror-gutters { background: var(--crt-bg-1); border-right: 1px solid var(--crt-line); }

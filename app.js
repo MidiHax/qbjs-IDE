@@ -446,6 +446,32 @@ const isBasic = (name) => ['bas', 'bi', 'bm', 'inc', 'tst'].includes(extOf(name)
 const modeFor = (name) => (isBasic(name) ? 'qbjs' : 'text/plain');
 const basicInEditor = () => editor.getOption('mode') === 'qbjs';
 
+// The editor's font size: A-/A+ in the editor bar, or Ctrl+= / Ctrl+- / Ctrl+0 (Cmd on a Mac)
+// while the editor has focus. It is kept between sessions. The browser's own zoom still works
+// everywhere else.
+const FONT = { min: 9, max: 32, normal: 15 };
+let editorFontSize = FONT.normal;
+function setEditorFontSize(px) {
+  editorFontSize = Math.min(FONT.max, Math.max(FONT.min, Math.round(Number(px)) || FONT.normal));
+  $('editor').style.setProperty('--editor-font-size', editorFontSize + 'px');
+  $('btn-font-reset').textContent = editorFontSize + 'px';
+  $('btn-font-down').disabled = editorFontSize <= FONT.min;
+  $('btn-font-up').disabled = editorFontSize >= FONT.max;
+  store.set('editorFontSize', editorFontSize);
+  editor.refresh(); // line heights and the cursor are measured
+}
+const fontKeys = {};
+for (const mod of ['Ctrl', 'Cmd']) {
+  fontKeys[mod + '-='] = fontKeys['Shift-' + mod + '-='] = () => setEditorFontSize(editorFontSize + 1);
+  fontKeys[mod + '--'] = () => setEditorFontSize(editorFontSize - 1);
+  fontKeys[mod + '-0'] = () => setEditorFontSize(FONT.normal);
+}
+editor.addKeyMap(fontKeys);
+$('btn-font-up').addEventListener('click', () => setEditorFontSize(editorFontSize + 1));
+$('btn-font-down').addEventListener('click', () => setEditorFontSize(editorFontSize - 1));
+$('btn-font-reset').addEventListener('click', () => setEditorFontSize(FONT.normal));
+setEditorFontSize(store.get('editorFontSize', FONT.normal));
+
 // Breakpoints are gutter markers on the documents' lines, so they move with the text as it is
 // edited. A file that is not open in a tab keeps its breakpoint line numbers in bpSaved until
 // it is opened again. They are not kept on reload.
