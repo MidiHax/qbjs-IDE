@@ -560,6 +560,134 @@ Function EndProgramJS$ (functionName As String)
     End If
 End Function
 
+' qbjs+: checks the TYPE field names in a statement, so that a misspelled or missing field
+' (ex.introDesc where ex is a RoomExit) is a compile error with its line, rather than an
+' undefined value at run time. A reference is checked when it starts with a variable of a
+' TYPE: r.f, r.f.g, a(i).f, a(i).arr(j).g. Anything else is left alone: module members
+' (Lib.Sub), JavaScript objects, numbers, names with periods in them, and variables that
+' are not declared yet.
+' Returns the statement with each field name it checked spelled as its TYPE declares it:
+' QBasic ignores case in names, but the fields are JavaScript properties, so p.at.Y has to
+' become p.at.y to be the same field.
+Function CheckFieldNames$ (sl As String, lineNumber As Integer)
+    Dim l As String
+    l = sl
+    CheckFieldNames$ = sl
+    Dim As Integer i, n, quoted, startPos, p, typeId, found, j, isField
+    Dim As String c, prev, baseName, fname, tname
+    Dim v As Variable
+    n = Len(l)
+    quoted = False
+    i = 1
+    While i <= n
+        c = Mid$(l, i, 1)
+        If c = Chr$(34) Then
+            quoted = Not quoted
+            i = i + 1
+        ElseIf quoted Then
+            i = i + 1
+        ElseIf c = "'" Then
+            i = n + 1 ' the rest is a comment
+        ElseIf IsNameStart(c) Then
+            If i > 1 Then prev = Mid$(l, i - 1, 1) Else prev = ""
+            startPos = i
+            p = i
+            While p <= n AndAlso IsNameChar(Mid$(l, p, 1)): p = p + 1: Wend
+            baseName = Mid$(l, startPos, p - startPos)
+            ' a field after a period, or part of a number (1.5E3), is not where a reference starts
+            If prev = "." Or IsNameChar(prev) Then
+                i = p
+                _Continue
+            End If
+            ' the reference: base name, an optional subscript, then .field parts
+            Dim As Integer hasIndex, q
+            hasIndex = False
+            q = SkipParens(l, p)
+            If q > p Then hasIndex = True
+            If q <= n AndAlso Mid$(l, q, 1) = "." AndAlso q < n AndAlso IsNameStart(Mid$(l, q + 1, 1)) Then
+                found = FindVariable(baseName, v, hasIndex)
+                If found AndAlso Not hasIndex Then
+                    ' a name that contains periods (my.var) is a variable of its own
+                    Dim w As Variable
+                    Dim fullName As String
+                    Dim e As Integer
+                    e = q + 1
+                    While e <= n AndAlso (IsNameChar(Mid$(l, e, 1)) Or Mid$(l, e, 1) = "."): e = e + 1: Wend
+                    fullName = Mid$(l, startPos, e - startPos)
+                    If FindVariable(fullName, w, False) Then found = False
+                End If
+                If found Then typeId = FindTypeId(v.type) Else typeId = -1
+                While typeId > 0 AndAlso q <= n AndAlso Mid$(l, q, 1) = "." AndAlso q < n AndAlso IsNameStart(Mid$(l, q + 1, 1))
+                    p = q + 1
+                    While p <= n AndAlso IsNameChar(Mid$(l, p, 1)): p = p + 1: Wend
+                    fname = Mid$(l, q + 1, p - q - 1)
+                    tname = types(typeId).name
+                    isField = False
+                    For j = 1 To UBound(typeVars)
+                        If typeVars(j).typeId = typeId AndAlso UCase$(typeVars(j).name) = UCase$(RemoveSuffix(fname)) Then
+                            isField = True
+                            Exit For
+                        End If
+                    Next j
+                    If Not isField Then
+                        AddError lineNumber, "TYPE " + tname + " has no field '" + fname + "' (" + Mid$(l, startPos, p - startPos) + ")"
+                        typeId = -1
+                    Else
+                        ' the declared spelling (same length: only the case can differ)
+                        l = Left$(l, q) + typeVars(j).name + Mid$(l, q + 1 + Len(typeVars(j).name))
+                        ' a field that is not a TYPE ends the check: QBJS programs keep JavaScript
+                        ' objects in untyped fields (m.module.path)
+                        q = SkipParens(l, p)
+                        typeId = FindTypeId(typeVars(j).type)
+                    End If
+                Wend
+            End If
+            ' go on after the name, so that references inside the subscript are checked too
+            i = startPos + Len(baseName)
+        Else
+            i = i + 1
+        End If
+    Wend
+    CheckFieldNames$ = l
+End Function
+
+Function IsNameStart (c As String)
+    IsNameStart = (c >= "A" And c <= "Z") Or (c >= "a" And c <= "z") Or c = "_"
+End Function
+
+Function IsNameChar (c As String)
+    IsNameChar = (c >= "A" And c <= "Z") Or (c >= "a" And c <= "z") Or (c >= "0" And c <= "9") Or c = "_" _
+        Or c = "$" Or c = "%" Or c = "&" Or c = "!" Or c = "#"
+End Function
+
+' If l has a ( at position p (after spaces), the position after its matching ); otherwise p
+Function SkipParens (l As String, p As Integer)
+    Dim As Integer q, depth, quoted
+    Dim c As String
+    SkipParens = p
+    q = p
+    If q > Len(l) OrElse Mid$(l, q, 1) <> "(" Then Exit Function
+    depth = 0
+    quoted = False
+    While q <= Len(l)
+        c = Mid$(l, q, 1)
+        If c = Chr$(34) Then
+            quoted = Not quoted
+        ElseIf Not quoted Then
+            If c = "(" Then
+                depth = depth + 1
+            ElseIf c = ")" Then
+                depth = depth - 1
+                If depth = 0 Then
+                    SkipParens = q + 1
+                    Exit Function
+                End If
+            End If
+        End If
+        q = q + 1
+    Wend
+End Function
+
 Sub ConvertLines (firstLine As Integer, lastLine As Integer, functionName As String)
     Dim typeMode As Integer: typeMode = False
     Dim jsMode As Integer: jsMode = False
@@ -623,6 +751,16 @@ Sub ConvertLines (firstLine As Integer, lastLine As Integer, functionName As Str
 
         sfix = FixCondition(first, parts(), 1, "")
         If sfix <> "" Then first = sfix
+
+        ' qbjs+: misspelled TYPE fields are compile errors
+        If Not jsMode And Not ignoreMode And Not typeMode AndAlso Left$(first, 1) <> "$" AndAlso first <> "DATA" AndAlso first <> "REM" Then
+            Dim fixedLine As String
+            fixedLine = CheckFieldNames$(l, i)
+            If fixedLine <> l Then
+                l = fixedLine
+                c = SLSplit(l, parts(), True)
+            End If
+        End If
 
         If jsMode = True Then
             If Left$(first, 4) = "$END" Then
@@ -5981,7 +6119,6 @@ End Sub
 Sub AddExportConst (ov As Variable, prefix As String)
     Dim v As Variable
     OBJ.Assign v, ov
-    v.uname = UCase$(prefix) + v.uname
     v.name = prefix + v.name
     AddVariable v, exportConsts()
 End Sub
