@@ -1,0 +1,24 @@
+e1.bas
+one
+two
+three
+four
+a statement after ELSE on its line
+and after ELSE:
+one-line IF
+one
+two
+three
+four
+a statement after ELSE on its line
+and after ELSE:
+one-line IF
+
+e2.bas: the compile stops with these errors, on the Messages tab:
+4   IF without END IF
+6   ELSE IF starts a new IF block inside the ELSE, which needs its own END IF. To continue the IF above, write ELSEIF (one word)
+11  NEXT without FOR
+
+e3.bas: the compile stops with these errors:
+ebad.bas:3  IF without END IF
+ebad.bas:5  ELSE IF starts a new IF block inside the ELSE, which needs its own END IF. To continue the IF above, write ELSEIF (one word)

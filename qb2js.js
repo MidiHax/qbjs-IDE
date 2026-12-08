@@ -960,7 +960,7 @@ var OBJ = await __qblib_lib_lang_object_bas();
 var JSArray = await __qblib_lib_lang_array_bas();
 var String = await __qblib_lib_lang_string_bas();
 /* global constants: */ const FILE =    1; const TEXT =    2; const MWARNING =    0; const MERROR =    1; const False =    0; const True =   ~ False; const LF =   (QB.func_Chr(  10)); const CR =   (QB.func_Chr(  13)); const CRLF =    CR +  LF; const PrintDataTypes =    True; const PrintLineMapping =    False; const PrintTokenizedLine =    False; 
-/* shared variables: */ var moduleMap = QB.initArray([0], {name:'',path:'',source:'',exportMethods:{},exportConsts:{},imports:{},processed:0}); var modules = QB.initArray([0], {name:'',path:'',source:'',exportMethods:{},exportConsts:{},imports:{},processed:0}); var lines = QB.initArray([0], {line:0,text:'',mtype:0,moduleId:0,module:0}); var jsLines = QB.initArray([0], {line:0,text:'',mtype:0,moduleId:0,module:0}); var methods = QB.initArray([0], {line:0,lastLine:0,type:'',returnType:'',name:'',uname:'',argc:0,args:'',jsname:'',sync:0,builtin:0,dynamic:0}); var localMethods = QB.initArray([0], {line:0,lastLine:0,type:'',returnType:'',name:'',uname:'',argc:0,args:'',jsname:'',sync:0,builtin:0,dynamic:0}); var types = QB.initArray([0], {line:0,name:'',argc:0,args:''}); var typeVars = QB.initArray([0], {type:'',name:'',jsname:'',isConst:0,isArray:0,arraySize:0,typeId:0,fixedLen:'',dims:'',suffixed:0}); var globalVars = QB.initArray([0], {type:'',name:'',jsname:'',isConst:0,isArray:0,arraySize:0,typeId:0,fixedLen:'',dims:'',suffixed:0}); var localVars = QB.initArray([0], {type:'',name:'',jsname:'',isConst:0,isArray:0,arraySize:0,typeId:0,fixedLen:'',dims:'',suffixed:0}); var warnings = QB.initArray([0], {line:0,text:'',mtype:0,moduleId:0,module:0}); var importLines = QB.initArray([0], ''); var exportLines = QB.initArray([0], ''); var exportConsts = QB.initArray([0], {type:'',name:'',jsname:'',isConst:0,isArray:0,arraySize:0,typeId:0,fixedLen:'',dims:'',suffixed:0}); var exportMethods = QB.initArray([0], {line:0,lastLine:0,type:'',returnType:'',name:'',uname:'',argc:0,args:'',jsname:'',sync:0,builtin:0,dynamic:0}); var dataArray = QB.initArray([0], ''); var dataLabels = QB.initArray([0], {text:'',index:0}); var includeOnceMap = QB.initArray([0], 0); var commonVars = QB.initArray([0], {key:'',type:'',isArray:0,where:''}); var jsReservedWords = QB.initArray([0], ''); var modLevel = 0; var currentMethod = ''; var activeModule = {name:'',path:'',source:'',exportMethods:{},exportConsts:{},imports:{},processed:0}; var currentModule = ''; var currentModuleId = 0; var programMethods = 0; var constVarLine = 0; var sharedVarLine = 0; var staticVarLine = 0; var implicitVarLine = 0; var condWords = QB.initArray([0], ''); var forceSelfConvert = 0; var optionExplicit = 0; var optionExplicitArray = 0; var codeLabels = QB.initArray([0], {text:'',index:0}); var errHandlers = QB.initArray([0], ''); var refLabels = QB.initArray([0], ''); var onErrorMode = 0; var compilingModule = ''; var errRegLine = 0; var errCopyMode = 0; var gotoMode = 0; var qbNames = 0; var debugMode = 0; var debugLastLine = 0; var debugScope = ''; var debugScopes = ''; var debugInfoLine = 0; var gotoIsMain = 0; var gotoOpenLine = 0; var gotoLabels = QB.initArray([0], ''); var gotoDefined = QB.initArray([0], 0); var gotoUseLine = QB.initArray([0], 0); var deferredJS = QB.initArray([0], {line:0,text:'',mtype:0,moduleId:0,module:0}); 
+/* shared variables: */ var moduleMap = QB.initArray([0], {name:'',path:'',source:'',exportMethods:{},exportConsts:{},imports:{},processed:0}); var modules = QB.initArray([0], {name:'',path:'',source:'',exportMethods:{},exportConsts:{},imports:{},processed:0}); var lines = QB.initArray([0], {line:0,text:'',mtype:0,moduleId:0,module:0}); var jsLines = QB.initArray([0], {line:0,text:'',mtype:0,moduleId:0,module:0}); var methods = QB.initArray([0], {line:0,lastLine:0,type:'',returnType:'',name:'',uname:'',argc:0,args:'',jsname:'',sync:0,builtin:0,dynamic:0}); var localMethods = QB.initArray([0], {line:0,lastLine:0,type:'',returnType:'',name:'',uname:'',argc:0,args:'',jsname:'',sync:0,builtin:0,dynamic:0}); var types = QB.initArray([0], {line:0,name:'',argc:0,args:''}); var typeVars = QB.initArray([0], {type:'',name:'',jsname:'',isConst:0,isArray:0,arraySize:0,typeId:0,fixedLen:'',dims:'',suffixed:0}); var globalVars = QB.initArray([0], {type:'',name:'',jsname:'',isConst:0,isArray:0,arraySize:0,typeId:0,fixedLen:'',dims:'',suffixed:0}); var localVars = QB.initArray([0], {type:'',name:'',jsname:'',isConst:0,isArray:0,arraySize:0,typeId:0,fixedLen:'',dims:'',suffixed:0}); var warnings = QB.initArray([0], {line:0,text:'',mtype:0,moduleId:0,module:0}); var importLines = QB.initArray([0], ''); var exportLines = QB.initArray([0], ''); var exportConsts = QB.initArray([0], {type:'',name:'',jsname:'',isConst:0,isArray:0,arraySize:0,typeId:0,fixedLen:'',dims:'',suffixed:0}); var exportMethods = QB.initArray([0], {line:0,lastLine:0,type:'',returnType:'',name:'',uname:'',argc:0,args:'',jsname:'',sync:0,builtin:0,dynamic:0}); var dataArray = QB.initArray([0], ''); var dataLabels = QB.initArray([0], {text:'',index:0}); var includeOnceMap = QB.initArray([0], 0); var commonVars = QB.initArray([0], {key:'',type:'',isArray:0,where:''}); var jsReservedWords = QB.initArray([0], ''); var modLevel = 0; var currentMethod = ''; var activeModule = {name:'',path:'',source:'',exportMethods:{},exportConsts:{},imports:{},processed:0}; var currentModule = ''; var currentModuleId = 0; var programMethods = 0; var constVarLine = 0; var sharedVarLine = 0; var staticVarLine = 0; var implicitVarLine = 0; var condWords = QB.initArray([0], ''); var forceSelfConvert = 0; var optionExplicit = 0; var optionExplicitArray = 0; var codeLabels = QB.initArray([0], {text:'',index:0}); var errHandlers = QB.initArray([0], ''); var refLabels = QB.initArray([0], ''); var onErrorMode = 0; var compilingModule = ''; var errRegLine = 0; var elseIfLine = 0; var errCopyMode = 0; var gotoMode = 0; var qbNames = 0; var debugMode = 0; var debugLastLine = 0; var debugScope = ''; var debugScopes = ''; var debugInfoLine = 0; var gotoIsMain = 0; var gotoOpenLine = 0; var gotoLabels = QB.initArray([0], ''); var gotoDefined = QB.initArray([0], 0); var gotoUseLine = QB.initArray([0], 0); var deferredJS = QB.initArray([0], {line:0,text:'',mtype:0,moduleId:0,module:0}); 
 /* static method variables: */ 
 
 async function main() {
@@ -1006,6 +1006,7 @@ async function main() {
    onErrorMode = 0;  /* INTEGER */ 
    compilingModule = '';  /* STRING */ 
    errRegLine = 0;  /* INTEGER */ 
+   elseIfLine = 0;  /* INTEGER */ 
    errCopyMode = 0;  /* INTEGER */ 
    gotoMode = 0;  /* INTEGER */ 
    qbNames = 0;  /* INTEGER */ 
@@ -1584,6 +1585,7 @@ if (QB.halted()) { return; }; firstLine = Math.round(firstLine); lastLine = Math
    var sfix = '';  /* STRING */ 
    var ctype = '';  /* STRING */ 
    debugLastLine = Math.round(  0 );
+   elseIfLine = Math.round(  0 );
    await sub_AddJSLine(  firstLine,   "/* implicit variables: */ ");
    implicitVarLine = Math.round( (QB.func_UBound(  jsLines)) );
    var hli = 0;  /* INTEGER */ 
@@ -1714,6 +1716,7 @@ if (QB.halted()) { return; }; firstLine = Math.round(firstLine); lastLine = Math
                cindex = Math.round(  cindex +  1 );
                QB.arrayValue(containers, [ cindex]).value .type = "IF";
                QB.arrayValue(containers, [ cindex]).value .line = Math.round(  i );
+               await sub_NoteElseIf(  i);
                QB.arrayValue(containers, [ cindex]).value .gNext = Math.round( await func_NewGotoTarget() );
                QB.arrayValue(containers, [ cindex]).value .gEnd = Math.round( await func_NewGotoTarget() );
                js = "if (!("  + (await func_ConvertExpression( (await func_Join( parts ,    2,    gti -  1,   " ")) ,    i))  + ")) { "  + (await func_GotoJs( QB.arrayValue(containers, [ cindex]).value .gNext))  + " }";
@@ -2039,6 +2042,7 @@ if (QB.halted()) { return; }; firstLine = Math.round(firstLine); lastLine = Math
             cindex = Math.round(  cindex +  1 );
             QB.arrayValue(containers, [ cindex]).value .type = "IF";
             QB.arrayValue(containers, [ cindex]).value .line = Math.round(  i );
+            await sub_NoteElseIf(  i);
             var thenIndex = 0;  /* INTEGER */ var thenFound = 0;  /* INTEGER */ 
             var ___v550793 = 0; ___l5187230: for ( thenIndex=  2; (1 > 0) ? ( thenIndex <= (QB.func_UBound(  parts))) : ( thenIndex >= (QB.func_UBound(  parts)));  thenIndex+=1) { if (QB.halted()) { return; } ___v550793++;   if (___v550793 % 100 == 0) { await QB.autoLimit(); }
                if ((QB.func_UCase( QB.arrayValue(parts, [ thenIndex]).value))  ==  "THEN" ) {
@@ -2395,7 +2399,27 @@ if (QB.halted()) { return; }; firstLine = Math.round(firstLine); lastLine = Math
    }
    if ( cindex > 0) {
       await sub_AddError( QB.arrayValue(containers, [ cindex]).value .line,   QB.arrayValue(containers, [ cindex]).value .type + " without "  + (await func_EndPhraseFor( QB.arrayValue(containers, [ cindex]).value .type)));
+      await sub_ExplainElseIf();
    }
+}
+async function sub_NoteElseIf(i/*INTEGER*/) {
+if (QB.halted()) { return; }; i = Math.round(i); 
+/* implicit variables: */ 
+   if ( elseIfLine !=   0 |  i < 2) {
+      return;
+   }
+   if (QB.arrayValue(lines, [ i -  1]).value .line ==  QB.arrayValue(lines, [ i]).value .line && (QB.func_UCase( (await String.func_Trim( QB.arrayValue(lines, [ i -  1]).value .text))))  ==  "ELSE" ) {
+      elseIfLine = Math.round(  i );
+   }
+}
+async function sub_ExplainElseIf() {
+if (QB.halted()) { return; }; 
+/* implicit variables: */ 
+   if ( elseIfLine < 1) {
+      return;
+   }
+   await sub_AddError(  elseIfLine,   "ELSE IF starts a new IF block inside the ELSE, which needs its own END IF. To continue the IF above, write ELSEIF (one word)");
+   elseIfLine = Math.round(  - 1 );
 }
 async function func_LinesUseGoto(firstLine/*INTEGER*/,lastLine/*INTEGER*/) {
 if (QB.halted()) { return; }; firstLine = Math.round(firstLine); lastLine = Math.round(lastLine); 
@@ -3126,6 +3150,7 @@ var CheckBlockEnd = null;
    }
    if ( ctype !=   beginPhrase) {
       await sub_AddError(  lineNumber,    endPhrase + " without "  +  beginPhrase);
+      await sub_ExplainElseIf();
       success = Math.round(  False );
    }
    CheckBlockEnd =  success;
@@ -6323,6 +6348,11 @@ var ReadLine = null;
       }
       return ReadLine;
    }
+   if ( wcount > 1 && (QB.func_UCase( QB.arrayValue(words, [ 1]).value))  ==  "ELSE" ) {
+      await sub_AddLine(  lineIndex,   "Else");
+      fline = (QB.func_Mid( (QB.func_LTrim(  fline)) ,    5));
+      wcount = Math.round( (await func_SLSplit(  fline,   words ,    False)) );
+   }
    var ifIdx = 0;  /* INTEGER */ var thenIdx = 0;  /* INTEGER */ var elseIdx = 0;  /* INTEGER */ var gotoIdx = 0;  /* INTEGER */ 
    var ___v9820362 = 0; ___l4432782: for ( i=  1; (1 > 0) ? ( i <=  wcount) : ( i >=  wcount);  i+=1) { if (QB.halted()) { return; } ___v9820362++;   if (___v9820362 % 100 == 0) { await QB.autoLimit(); }
       word = (QB.func_UCase( QB.arrayValue(words, [ i]).value));
@@ -6373,7 +6403,12 @@ if (QB.halted()) { return; }; lineIndex = Math.round(lineIndex);
    rest =  text;
    var ___v520474 = 0; ___l9357696: while ((await String.func_Trim(  rest))  !=  "") { if (QB.halted()) { return; }___v520474++;   if (___v520474 % 100 == 0) { await QB.autoLimit(); }
       rest = (QB.func_LTrim(  rest));
-      if ((await func_StatementWordAt(  rest,    1,   "IF")) ) {
+      if ((await func_StatementWordAt(  rest,    1,   "ELSE")) ) {
+         await sub_AddLine(  lineIndex,   "Else");
+         rest = (QB.func_LTrim( (QB.func_Mid(  rest,    5))));
+      }
+      if ((await String.func_Trim(  rest))  ==  "" ) {
+      } else if ((await func_StatementWordAt(  rest,    1,   "IF")) ) {
          thenPos = Math.round( (await func_FindStatementWord(  rest,   "THEN" ,    3)) );
          gotoPos = Math.round(  0 );
          if ( thenPos ==   0) {
