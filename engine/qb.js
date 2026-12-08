@@ -5108,7 +5108,7 @@ var QB = new function() {
     this.assetBase = function() { return _assetBase; };
 
     // qbjs+: the QBJS+ release (README.md says which QBJS it is based on)
-    this.plusVersion = "1.5.0";
+    this.plusVersion = "1.5.1";
 
     // qbjs+: whether a file the program opens that isn't in the VFS is fetched from the web
     // server, relative to the page (QBJS's way of reaching files hosted next to a program).

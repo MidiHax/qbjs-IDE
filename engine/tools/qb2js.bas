@@ -148,6 +148,7 @@ ReDim Shared As String refLabels(0)    ' labels named by GOTO or RESTORE anywher
 Dim Shared As Integer onErrorMode      ' the program uses ON ERROR: wrap statements to catch errors
 Dim Shared As String compilingModule  ' qbjs+: the module being compiled, "" for the main program
 Dim Shared As Integer errRegLine       ' JS line where error handlers are registered
+Dim Shared As Integer elseIfLine       ' qbjs+: the routine's first ELSE IF (see NoteElseIf), -1 once explained
 Dim Shared As Integer errCopyMode      ' converting the copy of the main program that runs an error handler
 ' qbjs+: GOTO support
 Dim Shared As Integer gotoMode         ' the code being converted is compiled as jumps
@@ -707,6 +708,7 @@ Sub ConvertLines (firstLine As Integer, lastLine As Integer, functionName As Str
     Dim sfix As String
     Dim ctype As String
     debugLastLine = 0 ' qbjs+
+    elseIfLine = 0 ' qbjs+
 
     ' Add a line as a placeholder for implicit variable declarations
     AddJSLine firstLine, "/* implicit variables: */ "
@@ -851,6 +853,7 @@ Sub ConvertLines (firstLine As Integer, lastLine As Integer, functionName As Str
                     cindex = cindex + 1
                     containers(cindex).type = "IF"
                     containers(cindex).line = i
+                    NoteElseIf i
                     containers(cindex).gNext = NewGotoTarget
                     containers(cindex).gEnd = NewGotoTarget
                     js = "if (!(" + ConvertExpression(Join(parts(), 2, gti - 1, " "), i) + ")) { " + GotoJs(containers(cindex).gNext) + " }"
@@ -1157,6 +1160,7 @@ Sub ConvertLines (firstLine As Integer, lastLine As Integer, functionName As Str
                 cindex = cindex + 1
                 containers(cindex).type = "IF"
                 containers(cindex).line = i
+                NoteElseIf i
 
                 Dim As Integer thenIndex, thenFound
                 For thenIndex = 2 To UBound(parts)
@@ -1536,8 +1540,25 @@ Sub ConvertLines (firstLine As Integer, lastLine As Integer, functionName As Str
 
     If cindex > 0 Then
         AddError containers(cindex).line, containers(cindex).type + " without " + EndPhraseFor(containers(cindex).type)
+        ExplainElseIf
     End If
 
+End Sub
+
+' qbjs+: ELSE IF (two words) is ELSE followed by a new IF block, as in QBasic, and that block
+' needs an END IF of its own. Usually ELSEIF was meant, and then the blocks don't balance: the
+' error is then on a later line (END IF, NEXT, ...), so ExplainElseIf adds one on the ELSE IF.
+' Called for an IF statement: notes it if it follows an ELSE on the same source line.
+Sub NoteElseIf (i As Integer)
+    If elseIfLine <> 0 Or i < 2 Then Exit Sub
+    If lines(i - 1).line = lines(i).line AndAlso UCase$(String.Trim(lines(i - 1).text)) = "ELSE" Then elseIfLine = i
+End Sub
+
+' Called when the blocks of a routine don't balance: explains its ELSE IF, if it has one (once)
+Sub ExplainElseIf
+    If elseIfLine < 1 Then Exit Sub
+    AddError elseIfLine, "ELSE IF starts a new IF block inside the ELSE, which needs its own END IF. To continue the IF above, write ELSEIF (one word)"
+    elseIfLine = -1
 End Sub
 
 Function LinesUseGoto (firstLine As Integer, lastLine As Integer)
@@ -2187,6 +2208,7 @@ Function CheckBlockEnd (cstack() As Container, cindex As Integer, endPhrase As S
     If ctype = "CASE" And beginPhrase = "SELECT" Then ctype = cstack(cindex-1).type
     If ctype <> beginPhrase Then
         AddError lineNumber, endPhrase + " without " + beginPhrase
+        ExplainElseIf ' qbjs+
         success = False
     End If
 
@@ -5252,6 +5274,14 @@ Function ReadLine (lineIndex As Integer, fline As String, rawJS As Integer)
         If quoteDepth <> 0 Then AddError UBound(lines), "Unterminated string constant"
         Exit Function
     End If
+    ' qbjs+: a statement after a block ELSE on its line (ELSE IF x THEN, ELSE PRINT) is a
+    ' statement of its own after the ELSE. Upstream added ELSE IF x THEN twice (two ELSEs:
+    ' broken JavaScript), and the ELSE of ELSE PRINT dropped the PRINT.
+    If wcount > 1 AndAlso UCase$(words(1)) = "ELSE" Then
+        AddLine lineIndex, "Else"
+        fline = Mid$(LTrim$(fline), 5)
+        wcount = SLSplit(fline, words(), False)
+    End If
     Dim As Integer ifIdx, thenIdx, elseIdx, gotoIdx
     For i = 1 To wcount
         word = UCase$(words(i))
@@ -5314,7 +5344,15 @@ Sub AddStatements (lineIndex As Integer, text As String)
     rest = text
     While String.Trim(rest) <> ""
         rest = LTrim$(rest)
-        If StatementWordAt(rest, 1, "IF") Then
+        ' a statement after a block ELSE on its line (ELSE IF x THEN, ELSE PRINT) is a statement
+        ' of its own after the ELSE. Upstream kept the line whole, and the ELSE dropped the rest.
+        If StatementWordAt(rest, 1, "ELSE") Then
+            AddLine lineIndex, "Else"
+            rest = LTrim$(Mid$(rest, 5))
+        End If
+        If String.Trim(rest) = "" Then
+            ' nothing after the ELSE
+        ElseIf StatementWordAt(rest, 1, "IF") Then
             thenPos = FindStatementWord(rest, "THEN", 3)
             gotoPos = 0
             If thenPos = 0 Then gotoPos = FindStatementWord(rest, "GOTO", 3)
