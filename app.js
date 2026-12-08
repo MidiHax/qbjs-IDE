@@ -766,11 +766,12 @@ attachMenu($('btn-file'), () => [
 $('btn-save').addEventListener('click', () => { if (active) saveTab(active); });
 $('btn-saveas').addEventListener('click', () => { if (active) saveTab(active, true); });
 $('btn-download').addEventListener('click', () => { if (active) downloadTab(active); });
-// New starts a program in a tab of its own, and makes it the main program
+// New starts a program in a tab of its own. It becomes the main program only if there is none:
+// a program set as the main one stays (Set as Main Program changes it).
 $('btn-new').addEventListener('click', () => {
   if (isRunning()) return;
   const t = newTab(null, untitledName(), '', '');
-  setMain(t);
+  if (!mainTab) setMain(t);
   showFile(t);
 });
 $('btn-open').addEventListener('click', () => {
@@ -779,13 +780,13 @@ $('btn-open').addEventListener('click', () => {
   $('open-input').click();
 });
 // a file from the computer opens in a new tab, unsaved (Save puts it in the file system); a .bas
-// file becomes the main program
+// file becomes the main program if there is none
 $('open-input').addEventListener('change', async (e) => {
   const f = e.target.files[0];
   if (!f) return;
   const text = bytesToText(await f.arrayBuffer());
   const t = newTab(null, f.name, text, text);
-  if (isProgram(t)) setMain(t);
+  if (!mainTab && isProgram(t)) setMain(t);
   showFile(t);
 });
 
