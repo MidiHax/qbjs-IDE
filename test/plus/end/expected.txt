@@ -1,0 +1,26 @@
+end1.bas
+start
+in Quit
+
+end2.bas
+start
+Outer
+i = 1
+i = 2
+
+end3.bas
+start
+in Quit
+
+end4.bas
+start
+in Quit
+
+end5.bas
+start
+in Lib.Quit
+
+end6.bas
+i = 1
+i = 2
+Done

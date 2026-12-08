@@ -2385,7 +2385,7 @@ var QB = new function() {
     // gets 3 for RESUME label and jumps to QB.resumeLabel(). Anywhere else, RESUME label
     // throws a signal that leaves the SUB or FUNCTION and is caught in the main program.
     this.handleError = async function(e, line, canJump) {
-        if (e && (e._qbRun || e._qbStop)) { throw e; } // RUN is not an error, nor stopping in the debugger
+        if (e && (e._qbRun || e._qbStop || e._qbEnd)) { throw e; } // RUN is not an error, nor stopping in the debugger, nor END in a SUB
         if (e && e._qbResumeTo) {
             if (canJump) { _resumeLabel = e._qbResumeTo; return 3; }
             throw e;
@@ -5108,7 +5108,7 @@ var QB = new function() {
     this.assetBase = function() { return _assetBase; };
 
     // qbjs+: the QBJS+ release (README.md says which QBJS it is based on)
-    this.plusVersion = "1.4.0";
+    this.plusVersion = "1.4.1";
 
     // qbjs+: whether a file the program opens that isn't in the VFS is fetched from the web
     // server, relative to the page (QBJS's way of reaching files hosted next to a program).

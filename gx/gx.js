@@ -45,8 +45,21 @@ var GX = new function() {
     var _onGameEvent = null;
     var _pressedKeys = {};
 
+    // qbjs+: END in the event SUB throws { _qbEnd: true } (see qb2js EndProgramJS). The event
+    // runs from the scene loop, outside the program's own calls, so the signal is kept here,
+    // the scene stops, and _sceneStart throws it on to the program.
+    var _endSignal = null;
     async function _registerGameEvents(fnEventCallback) {
-        _onGameEvent = fnEventCallback;
+        _endSignal = null;
+        _onGameEvent = async function(e) {
+            try {
+                return await fnEventCallback(e);
+            }
+            catch (err) {
+                if (err && err._qbEnd) { _endSignal = err; _sceneStop(); return; }
+                throw err;
+            }
+        };
 
         // wait for all of the resources to load
         while (!GX.resourcesLoaded()) {
@@ -454,6 +467,7 @@ var GX = new function() {
         while (_scene.active) {
             await _sleep(100);
         }
+        if (_endSignal) { var s = _endSignal; _endSignal = null; throw s; }
     }
 
     function _resourcesLoaded() {
