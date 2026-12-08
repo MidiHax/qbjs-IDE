@@ -146,6 +146,7 @@ ReDim Shared As Label codeLabels(0)    ' every line label: text = upper-case nam
 ReDim Shared As String errHandlers(0)  ' labels named by ON ERROR GOTO
 ReDim Shared As String refLabels(0)    ' labels named by GOTO or RESTORE anywhere in the source
 Dim Shared As Integer onErrorMode      ' the program uses ON ERROR: wrap statements to catch errors
+Dim Shared As String compilingModule  ' qbjs+: the module being compiled, "" for the main program
 Dim Shared As Integer errRegLine       ' JS line where error handlers are registered
 Dim Shared As Integer errCopyMode      ' converting the copy of the main program that runs an error handler
 ' qbjs+: GOTO support
@@ -240,6 +241,7 @@ End Function
 
 Sub Compile (source As String, moduleName As String, selfConvert)
     ResetDataStructures
+    compilingModule = moduleName ' qbjs+
     ' qbjs+: QBasic variable names for programs. The compiler itself and imported QBJS
     ' libraries keep QBJS names, as their native JavaScript blocks use them.
     ' (set with True/False: NOT is bitwise in QBJS, so it needs -1/0, not a JS boolean)
@@ -360,7 +362,12 @@ Sub Compile (source As String, moduleName As String, selfConvert)
     If debugMode AndAlso qbNames Then debugScopes = Chr$(34) + Chr$(34) + ": { name: " + Chr$(34) + "Main program" + Chr$(34) + ", vars: [].concat(" + DebugVarList(globalVars()) + ", " + DebugVarList(localVars()) + ") }" ' qbjs+
 
     If Not selfConvert And Not isGX And moduleName = "" Then AddJSLine 0, "QB.end();"
-    AddJSLine 0, "} await main();"
+    ' qbjs+: END in a SUB, a FUNCTION or a module throws a signal that ends the program here
+    If moduleName = "" Then
+        AddJSLine 0, "} try { await main(); } catch (___e) { if (!(___e && ___e._qbEnd)) { throw ___e; } }"
+    Else
+        AddJSLine 0, "} await main();"
+    End If
 
     ConvertMethods
     If debugMode AndAlso qbNames Then jsLines(debugInfoLine).text = "QB.dbgScopes({ " + debugScopes + " });" ' qbjs+
@@ -540,6 +547,18 @@ Sub PrintJS
         Print jsLines(i).text
     Next i
 End Sub
+
+' qbjs+: END and SYSTEM. In the main program's own code, returning from main() ends it. In a
+' SUB, a FUNCTION or a module's code, returning would only leave that one: the caller would carry
+' on until it next checked QB.halted(). So these throw a signal instead, which ON ERROR passes on
+' (QB.handleError) and the main program catches where it calls main().
+Function EndProgramJS$ (functionName As String)
+    If functionName = "" And compilingModule = "" Then
+        EndProgramJS$ = "QB.halt(); return;"
+    Else
+        EndProgramJS$ = "QB.halt(); throw { _qbEnd: true };"
+    End If
+End Function
 
 Sub ConvertLines (firstLine As Integer, lastLine As Integer, functionName As String)
     Dim typeMode As Integer: typeMode = False
@@ -1051,7 +1070,7 @@ Sub ConvertLines (firstLine As Integer, lastLine As Integer, functionName As Str
 
             ElseIf first = "END" Or first = "ENDIF" Then
                 If UBound(parts) = 1 And first = "END" Then
-                    js = "QB.halt(); return;"
+                    js = EndProgramJS$(functionName)
                 ElseIf UBound(parts) = 1 And first = "ENDIF" Then
                     If CheckBlockEnd(containers(), cindex, "ENDIF", i) Then
                         js = js + "}"
@@ -1084,7 +1103,7 @@ Sub ConvertLines (firstLine As Integer, lastLine As Integer, functionName As Str
                 End If
 
             ElseIf first = "SYSTEM" Then
-                js = "QB.halt(); return;"
+                js = EndProgramJS$(functionName)
 
             ElseIf first = "DECLARE" AndAlso c > 1 AndAlso (UCase$(parts(2)) = "SUB" Or UCase$(parts(2)) = "FUNCTION") Then
                 ' qbjs+: QuickBASIC prototypes (DECLARE SUB x (a$)) are not needed: ignore them
