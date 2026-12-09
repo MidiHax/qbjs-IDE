@@ -2,7 +2,7 @@
 
 QBJS+ runs QBasic and QB64 programs in the browser. It is a fork of [QBJS](https://github.com/boxgaming/qbjs) by boxgaming, with fixes and additions that let more classic QBasic programs run unchanged. It is not the official QBJS.
 
-**Version 1.5.3**, based on QBJS 0.11.6 with upstream `main` merged up to `d0b4ede`.
+**Version 1.5.4**, based on QBJS 0.11.6 with upstream `main` merged up to `d0b4ede`.
 
 * **Write and run programs:** the [QBJS+ IDE](https://github.com/MidiHax/qbjs-IDE) is an editor with a debugger and a virtual file system.
 * **Put a program on any web page:** the embedded player shows only the program's screen. See the [embedding guide](doc/embedding.md) and the [demo](https://midihax.github.io/qbjs-plus/embed/demo.html).

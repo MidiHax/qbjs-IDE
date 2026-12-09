@@ -1,0 +1,9 @@
+i1.bas
+A = 1  B = 2
+'$INCLUDE: 'i1.bas' in a string is text
+
+i2.bas: the compile stops with this error, on the Messages tab:
+self.bi:2  $INCLUDE: 'self.bi' is circular: self.bi includes self.bi
+
+i3.bas: the compile stops with this error:
+cb.bi:3  $INCLUDE: 'ca.bi' is circular: ca.bi includes cb.bi, which includes ca.bi

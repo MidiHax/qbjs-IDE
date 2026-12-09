@@ -126,6 +126,7 @@ ReDim Shared As Method exportMethods(0)
 ReDim Shared As String dataArray(0)
 ReDim Shared As Label dataLabels(0)
 ReDim Shared As Integer includeOnceMap()
+ReDim Shared As String includeChain(0) ' qbjs+: the $INCLUDE files being read, outermost first (see IncludeIsCircular)
 ReDim Shared As CommonVar commonVars(0) ' qbjs+: the COMMON variables of the program and its modules
 ReDim Shared As String importAliases(0) ' qbjs+: each name a module is imported as, in any file (upper-case)
 ReDim Shared As String importFroms(0)   ' qbjs+: and the file of its first IMPORT, as written ("lib.bas")
@@ -521,6 +522,7 @@ Sub ResetDataStructures
     ReDim As String dataArray(0)
     ReDim As Label dataLabels(0)
     ReDim As Module modules(0)
+    ReDim As String includeChain(0) ' qbjs+
     ReDim As Method exportMethods(0)
     ReDim As Variable exportConsts(0)
     currentMethod = ""
@@ -5041,13 +5043,13 @@ Sub RegisterImports (sourceText As String, parentModule As Object)
                 End If
             End If
 
-        ElseIf InStr(UCase$(fline), "$INCLUDE") Then
-            ReDim cparts(0) As String
-            Dim As Integer ccount
-            ccount = Split(fline, ":", cparts)
-            If UBound(cparts) = 2 Then
-                Dim As String includePath, includeFilename
-                includePath = NormalizeImportPath(String.Replace(String.Trim(cparts(2)), "'", ""))
+        Else
+            ' qbjs+: an include line as ReadLine reads it (upstream took any line with $INCLUDE
+            ' and one colon, in a comment or a string too), and not one of the files being read:
+            ' ReadLine reports a circular include. Either could make this loop forever.
+            Dim As String includePath, includeFilename
+            includePath = IncludeFileOf(fline, IsDataLine(fline))
+            If includePath <> "" AndAlso IncludeChainText(includePath) = "" Then
                 includeFilename = LCase$(FS.GetFilename(includePath))
 
                 If includeFilename = "gx.bi" Or includeFilename = "gx.bm" Then _Continue
@@ -5060,7 +5062,9 @@ Sub RegisterImports (sourceText As String, parentModule As Object)
                     _Continue
                 End If
 
-                RegisterImports importRes.text, parentModule 
+                IncludeChainPush includePath
+                RegisterImports importRes.text, parentModule
+                IncludeChainPop
             End If
         End If
     Next i
@@ -5209,49 +5213,47 @@ Function ReadLine (lineIndex As Integer, fline As String, rawJS As Integer)
         End If
         If quoteDepth = 0 And Not isData And (c = "'" Or c4 = "REM ") Then
 
-            ' Look inside the comment for an $Include directive
-            If c = "'" Then comment = Mid$(fline, i+1) Else comment = Mid$(fline, i+4)
-            Dim cidx As Integer
-            cidx = InStr(UCase$(comment), "$INCLUDE")
-            If cidx Then 
-                ReDim cparts(0) As String
-                Dim As Integer ccount
-                ccount = Split(comment, ":", cparts)
-                If UBound(cparts) = 2 Then
-                    If UCase$(String.Trim(cparts(1))) = "$INCLUDE" Then
-                        Dim As String includePath, includeFilename
-                        includePath = NormalizeImportPath(String.Replace(String.Trim(cparts(2)), "'", ""))
-                        includeFilename = LCase$(FS.GetFilename(includePath))
+            ' Look inside the comment for an $Include directive (qbjs+: see IncludeFileOf)
+            Dim As String includePath, includeFilename, includeChainMsg
+            includePath = IncludeFileOf(fline, isData)
+            If includePath <> "" Then
+                includeFilename = LCase$(FS.GetFilename(includePath))
 
-                        If includeOnceMap(includePath) Then Exit Function
-                        If includeFilename = "gx.bi" OrElse includeFilename = "gx.bm" Then
-                            AddWarning lineIndex, "Skipping GX $Include '" + includePath + "', using built-in version."
-                            Exit Function
-                        End If
-
-                        Dim importRes As FetchResponse
-                        Fetch includePath, importRes
-                        If importRes.status <> 200 Then
-                            AddError lineIndex, "File not found: " + includePath
-                            Exit Function
-                        End If
-
-                        ' qbjs+: the include gets a module object of its own. (The including
-                        ' file's object was changed in place before, so its lines read before a
-                        ' nested $INCLUDE were reported as being in the nested file.)
-                        Dim As Object savedModule
-                        Dim incModule As Module
-                        savedModule = activeModule
-                        If activeModule <> undefined Then OBJ.Assign incModule, activeModule
-                        incModule.path = includePath
-                        activeModule = incModule
-
-                        ReadLinesFromText importRes.text
-
-                        activeModule = savedModule
-                    End If
+                If includeOnceMap(includePath) Then Exit Function
+                ' qbjs+: a file that is being read already would be read forever
+                includeChainMsg = IncludeChainText(includePath)
+                If includeChainMsg <> "" Then
+                    AddSourceError lineIndex, "$INCLUDE: '" + includePath + "' is circular: " + includeChainMsg
+                    Exit Function
                 End If
-           End If
+                If includeFilename = "gx.bi" OrElse includeFilename = "gx.bm" Then
+                    AddWarning lineIndex, "Skipping GX $Include '" + includePath + "', using built-in version."
+                    Exit Function
+                End If
+
+                Dim importRes As FetchResponse
+                Fetch includePath, importRes
+                If importRes.status <> 200 Then
+                    AddError lineIndex, "File not found: " + includePath
+                    Exit Function
+                End If
+
+                ' qbjs+: the include gets a module object of its own. (The including
+                ' file's object was changed in place before, so its lines read before a
+                ' nested $INCLUDE were reported as being in the nested file.)
+                Dim As Object savedModule
+                Dim incModule As Module
+                savedModule = activeModule
+                If activeModule <> undefined Then OBJ.Assign incModule, activeModule
+                incModule.path = includePath
+                activeModule = incModule
+
+                IncludeChainPush includePath
+                ReadLinesFromText importRes.text
+                IncludeChainPop
+
+                activeModule = savedModule
+            End If
 
             fline = Left$(fline, i - 1)
             Exit For
@@ -5549,6 +5551,65 @@ Function FindStatementColon (text As String)
         End If
     Next k
 End Function
+
+' qbjs+: the file of the $INCLUDE metacommand on a line, normalized, or "" if it has none.
+' The metacommand is a comment (after ' or REM, outside quotes; in a DATA line these are data)
+' that is $INCLUDE: 'file'. ReadLine and RegisterImports both use this, so they agree on which
+' lines include a file.
+Function IncludeFileOf$ (fline As String, isData As Integer)
+    Dim As Integer i, inQuote
+    Dim As String c, comment
+    IncludeFileOf$ = ""
+    If isData Then Exit Function
+    inQuote = False
+    For i = 1 To Len(fline)
+        c = Mid$(fline, i, 1)
+        If c = Chr$(34) Then
+            If inQuote Then inQuote = False Else inQuote = True
+        ElseIf Not inQuote AndAlso (c = "'" Or UCase$(Mid$(fline, i, 4)) = "REM ") Then
+            If c = "'" Then comment = Mid$(fline, i + 1) Else comment = Mid$(fline, i + 4)
+            If InStr(UCase$(comment), "$INCLUDE") = 0 Then Exit Function
+            ReDim cparts(0) As String
+            Dim ccount As Integer
+            ccount = Split(comment, ":", cparts)
+            If UBound(cparts) <> 2 Then Exit Function
+            If UCase$(String.Trim(cparts(1))) <> "$INCLUDE" Then Exit Function
+            IncludeFileOf$ = NormalizeImportPath(String.Replace(String.Trim(cparts(2)), "'", ""))
+            Exit Function
+        End If
+    Next i
+End Function
+
+' qbjs+: if path is one of the $INCLUDE files being read (includeChain), the chain from it to
+' the include of it again, for the error: "a.bi includes b.bi, which includes a.bi"; else ""
+Function IncludeChainText$ (path As String)
+    Dim As Integer k, j
+    Dim t As String
+    IncludeChainText$ = ""
+    For k = 1 To UBound(includeChain)
+        If UCase$(includeChain(k)) = UCase$(path) Then
+            t = includeChain(k)
+            For j = k + 1 To UBound(includeChain)
+                If j = k + 1 Then t = t + " includes " Else t = t + ", which includes "
+                t = t + includeChain(j)
+            Next j
+            If UBound(includeChain) = k Then t = t + " includes " Else t = t + ", which includes "
+            IncludeChainText$ = t + path
+            Exit Function
+        End If
+    Next k
+End Function
+
+Sub IncludeChainPush (path As String)
+    Dim n As Integer
+    n = UBound(includeChain) + 1
+    ReDim _Preserve As String includeChain(n)
+    includeChain(n) = path
+End Sub
+
+Sub IncludeChainPop
+    If UBound(includeChain) > 0 Then ReDim _Preserve As String includeChain(UBound(includeChain) - 1)
+End Sub
 
 Function IsDataLine (fline As String)
     ' qbjs+: True for "DATA ..." and "10 DATA ..."
@@ -6340,6 +6401,19 @@ Sub AddWarning (sourceLine As Integer, msgText As String)
     warnings(lcount).text = msgText
     warnings(lcount).moduleId = currentModuleId
     warnings(lcount).module = lines(sourceLine).module
+End Sub
+
+' qbjs+: an error on a source line of the file being read (activeModule, undefined for the
+' program), for a line that has no entry in lines(), such as an $INCLUDE line
+Sub AddSourceError (lineNumber As Integer, msgText As String)
+    If errCopyMode Then Exit Sub
+    Dim lcount As Integer: lcount = UBound(warnings) + 1
+    ReDim _Preserve As CodeLine warnings(lcount)
+    warnings(lcount).line = lineNumber
+    warnings(lcount).text = msgText
+    warnings(lcount).moduleId = currentModuleId
+    warnings(lcount).module = activeModule
+    warnings(lcount).mtype = MERROR
 End Sub
 
 Sub AddError (sourceLine As Integer, msgText As String)
