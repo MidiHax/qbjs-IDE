@@ -23,7 +23,7 @@ CodeMirror.defineMode("qbjs", function(conf, parserConf) {
     var brakets = new RegExp('^[\\(\\)]');
     var identifiers = new RegExp("^[A-Za-z][_A-Za-z0-9]*");
 
-    var openingKeywords = ['sub','select','while','if','function', 'property', 'with', 'for', 'type\\s'];
+    var openingKeywords = ['sub','select','while','if','function', 'property', 'with', 'for', 'type(?=\\s|$)'];
     var middleKeywords = ['else','elseif','case','everycase','then'];
     var endKeywords = ['next','loop','wend'];
 
@@ -305,6 +305,11 @@ CodeMirror.defineMode("qbjs", function(conf, parserConf) {
             state.doInCurrentLine = true;
 
             return 'keyword';
+        }
+        // TYPE is a keyword before a space or at the end of a line (TYPE x, END TYPE), but
+        // not as a field after a dot (e.type)
+        if (stream.pos > 0 && stream.string.charAt(stream.pos - 1) == '.' && stream.match(/^type\b/i)) {
+            return 'variable';
         }
         if (stream.match(opening)) {
             if (! state.doInCurrentLine)
