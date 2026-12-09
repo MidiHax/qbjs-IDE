@@ -1,0 +1,13 @@
+m1.bas: the compile stops with these errors, on the Messages tab:
+muse.bas:3  No FUNCTION or array 'Lib.Twice'. Lib is a module that another file imports, but this file has no IMPORT Lib. Each file imports the modules it uses: add IMPORT Lib FROM "mlib.bas"
+muse.bas:4  No SUB 'Lib.Hello'. (the same advice)
+muse.bas:5  No SUB 'Lib.Hello'. (the same advice)
+
+m2.bas
+ 7  3  5
+and this warning:
+5  'tally.arr' is not declared, so it is a new array (subscripts 0 to 10). If tally is a module, this file needs IMPORT tally FROM "file.bas": each file imports the modules it uses
+
+m3.bas: the compile stops with these errors:
+3  No SUB 'Tool.Start'. If Tool is a module, this file needs IMPORT Tool FROM "file.bas": each file imports the modules it uses
+4  No SUB 'Tool.Finish'. (the same advice)

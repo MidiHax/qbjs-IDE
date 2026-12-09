@@ -126,6 +126,8 @@ ReDim Shared As String dataArray(0)
 ReDim Shared As Label dataLabels(0)
 ReDim Shared As Integer includeOnceMap()
 ReDim Shared As CommonVar commonVars(0) ' qbjs+: the COMMON variables of the program and its modules
+ReDim Shared As String importAliases(0) ' qbjs+: each name a module is imported as, in any file (upper-case)
+ReDim Shared As String importFroms(0)   ' qbjs+: and the file of its first IMPORT, as written ("lib.bas")
 Dim Shared As String jsReservedWords(55)
 Dim Shared modLevel As Integer
 Dim Shared As String currentMethod
@@ -175,6 +177,8 @@ Sub QBToJS (source As String, sourceType As Integer, moduleName As String)
     ' qbjs+: COMMON variables live in one object that the program and every module it imports
     ' share (see RegisterCommonVar)
     ReDim As CommonVar commonVars(0)
+    ReDim As String importAliases(0)
+    ReDim As String importFroms(0)
     RegisterImports source
 
     Dim i As Integer
@@ -1453,6 +1457,8 @@ Sub ConvertLines (firstLine As Integer, lastLine As Integer, functionName As Str
                         subargs = Mid$(subline, Len(subname) + 2, Len(subline) - Len(subname) - 2)
                     End If
                     js = ConvertSub(m, subargs, i)
+                ElseIf MissingImportHint(subname) <> "" Then
+                    AddError i, "No SUB '" + subname + "'. " + MissingImportHint(subname) ' qbjs+
                 Else
                     AddWarning i, "Missing Sub [" + subname + "], ignoring Call command"
                 End If
@@ -1503,6 +1509,8 @@ Sub ConvertLines (firstLine As Integer, lastLine As Integer, functionName As Str
 
                     If FindMethod(parts(1), m, "SUB", True) Then
                         js = ConvertSub(m, Join(parts(), 2, -1, " "), i)
+                    ElseIf MissingImportHint(parts(1)) <> "" Then
+                        AddError i, "No SUB '" + parts(1) + "'. " + MissingImportHint(parts(1)) ' qbjs+
                     Else
                         js = "// " + l
                         AddWarning i, "Missing or unsupported method: '" + parts(1) + "' - ignoring line"
@@ -1513,6 +1521,8 @@ Sub ConvertLines (firstLine As Integer, lastLine As Integer, functionName As Str
             Else
                 If FindMethod(parts(1), m, "SUB", True) Then
                     js = ConvertSub(m, Join(parts(), 2, -1, " "), i)
+                ElseIf MissingImportHint(parts(1)) <> "" Then
+                    AddError i, "No SUB '" + parts(1) + "'. " + MissingImportHint(parts(1)) ' qbjs+
                 Else
                     js = "// " + l
                     AddWarning i, "Missing or unsupported method: '" + parts(1) + "' - ignoring line"
@@ -2173,6 +2183,63 @@ Function IsMemberRef (vname As String)
              "console", "Math", "JSON", "Date", "Number", "Object", "Array", "Promise"
             IsMemberRef = True
     End Select
+End Function
+
+' qbjs+: modules missing an IMPORT. Each file imports the modules it uses, and without the
+' IMPORT, Lib.F(x) was an implicit array and CALL Lib.S a line ignored with a warning.
+
+' Records a name a module is imported as (RegisterImports sees every file's IMPORTs first)
+Sub NoteImportAlias (aname As String, from As String)
+    Dim i As Integer
+    For i = 1 To UBound(importAliases)
+        If importAliases(i) = UCase$(aname) Then Exit Sub
+    Next i
+    i = UBound(importAliases) + 1
+    ReDim _Preserve As String importAliases(i)
+    ReDim _Preserve As String importFroms(i)
+    importAliases(i) = UCase$(aname)
+    importFroms(i) = from
+End Sub
+
+' The file a module name is imported from somewhere in the program, as written, or ""
+Function ImportFrom$ (aname As String)
+    Dim i As Integer
+    ImportFrom$ = ""
+    If aname = "" Then Exit Function
+    For i = 1 To UBound(importAliases)
+        If importAliases(i) = UCase$(aname) Then ImportFrom$ = importFroms(i): Exit Function
+    Next i
+End Function
+
+' For a name with a period that is not declared (no SUB, FUNCTION or array has it), such as
+' Lib.Load: the part before the period, if it could be a module of this file: "" when there is
+' no period, or the part before it is a variable, a module this file imports or a JavaScript
+' object (see IsMemberRef)
+Function ModulePrefix$ (sname As String)
+    Dim As String n, prefix
+    Dim didx As Integer
+    ModulePrefix$ = ""
+    n = String.Trim(sname)
+    didx = InStr(n, ".")
+    If didx < 2 Then Exit Function
+    prefix = Left$(n, didx - 1)
+    If Not IsValidVarname(prefix) Or IsMemberRef(n) Then Exit Function
+    ModulePrefix$ = prefix
+End Function
+
+' The advice to IMPORT the module, or "" (see ModulePrefix): with the IMPORT another file has,
+' if the program imports a module by that name
+Function MissingImportHint$ (sname As String)
+    Dim As String prefix, from
+    MissingImportHint$ = ""
+    prefix = ModulePrefix(sname)
+    If prefix = "" Then Exit Function
+    from = ImportFrom(prefix)
+    If from <> "" Then
+        MissingImportHint$ = prefix + " is a module that another file imports, but this file has no IMPORT " + prefix + ". Each file imports the modules it uses: add IMPORT " + prefix + " FROM " + from
+    Else
+        MissingImportHint$ = "If " + prefix + " is a module, this file needs IMPORT " + prefix + " FROM " + Chr$(34) + "file.bas" + Chr$(34) + ": each file imports the modules it uses"
+    End If
 End Function
 
 Function BeginPhraseFor$ (endPhrase As String)
@@ -4435,7 +4502,14 @@ Function ConvertExpression$ (ex As String, lineNumber As Integer)
                             refStart = Len(js) + Len(fneg)
                             js = js + fneg + "QB.arrayValue(" + MemberRefJS(varname) + ", [" + ConvertExpression(ex2, lineNumber) + "]).value"
                             refEnd = Len(js)
+                        ElseIf ImportFrom(ModulePrefix(varname)) <> "" Then
+                            ' qbjs+: a module imported by another file, but not by this one: Lib.F(x)
+                            ' was an implicit array, read as 0 (or as an empty TYPE, failing later)
+                            AddError lineNumber, "No FUNCTION or array '" + varname + "'. " + MissingImportHint(varname)
+                            js = js + fneg + "(" + ConvertExpression(ex2, lineNumber) + ")"
                         Else
+                            ' qbjs+: another name with a period may be a module that no file imports
+                            If MissingImportHint(varname) <> "" Then AddWarning lineNumber, "'" + varname + "' is not declared, so it is a new array (subscripts 0 to 10). " + MissingImportHint(varname)
                             ' determine how many dimensions are referenced in ex2
                             ReDim params(0) As String
                             Dim As String arraySize
@@ -4930,6 +5004,7 @@ Sub RegisterImports (sourceText As String, parentModule As Object)
                 Dim sourceUrl As String
                 Dim importRes As FetchResponse
                 sourceUrl = NormalizeImportPath(Mid$(parts(4), 2, Len(parts(4)) - 2), parentModule)
+                NoteImportAlias parts(2), parts(4) ' qbjs+
                 Dim m As Module
                 m.path = sourceUrl
                 m.name = String.Replace(LCase$(sourceUrl), "://", "_")
