@@ -1,0 +1,5 @@
+' Included by r2.bas
+SUB Bang
+    PRINT "in inc.bm"
+    ERROR 6
+END SUB

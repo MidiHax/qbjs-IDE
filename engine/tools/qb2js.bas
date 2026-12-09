@@ -36,6 +36,7 @@ Type CodeLine
     mtype As Integer
     moduleId As Integer
     module As Single
+    srcLine As Integer ' qbjs+: in jsLines, the source line the JavaScript line came from (see AddJSLine)
 End Type
 
 Type Method
@@ -279,7 +280,7 @@ Sub Compile (source As String, moduleName As String, selfConvert)
     ' Initialize any imported libraries
     Dim i As Integer
     For i = 1 To UBound(importLines)
-        AddJSLine i, importLines(i)
+        AddJSLine 0, importLines(i) ' qbjs+: no source line (i was the import's number)
     Next i
     ReDim As String importLines(0)
 
@@ -436,10 +437,13 @@ Sub Compile (source As String, moduleName As String, selfConvert)
         AddJSLine 0, "   return c;"
         AddJSLine 0, "}"
         AddJSLine 0, "function getSourceLine(jsLine) {"
-        AddJSLine 0, "   if (jsLine == 0) { return 0; }"
-        AddJSLine 0, "   var line = QB.arrayValue(jsLines, [jsLine]).value.line;"
-        AddJSLine 0, "   line = QB.arrayValue(lines, [line]).value.line;"
-        AddJSLine 0, "   return line;"
+        AddJSLine 0, "   if (jsLine < 1 || jsLine > QB.func_UBound(jsLines)) { return 0; }"
+        AddJSLine 0, "   return QB.arrayValue(jsLines, [jsLine]).value.srcLine || 0;"
+        AddJSLine 0, "}"
+        AddJSLine 0, "function getSourceFile(jsLine) {"
+        AddJSLine 0, "   if (jsLine < 1 || jsLine > QB.func_UBound(jsLines)) { return ''; }"
+        AddJSLine 0, "   var m = QB.arrayValue(jsLines, [jsLine]).value.module;"
+        AddJSLine 0, "   return m && m.path ? m.path : '';"
         AddJSLine 0, "}"
         AddJSLine 0, "function getModule(id) {"
         AddJSLine 0, "   return QB.arrayValue(modules, [id]).value;"
@@ -453,6 +457,7 @@ Sub Compile (source As String, moduleName As String, selfConvert)
         AddJSLine 0, "   getExportMethods: getExportMethods,"
         AddJSLine 0, "   getExportConsts: getExportConsts,"
         AddJSLine 0, "   getSourceLine: getSourceLine,"
+        AddJSLine 0, "   getSourceFile: getSourceFile,"
         AddJSLine 0, "   getModule: getModule,"
         AddJSLine 0, "   setSelfConvert: setSelfConvert,"
         AddJSLine 0, "};"
@@ -6312,6 +6317,14 @@ Sub AddJSLine (sourceLine As Integer, jsline As String)
     ReDim _Preserve As CodeLine jsLines(lcount)
     jsLines(lcount).line = sourceLine
     jsLines(lcount).text = jsline
+    ' qbjs+: the source line's number and file (module or include, see SourceLocation), for
+    ' getSourceLine and getSourceFile. They are found now: lines() is the file being compiled
+    ' only until the next one is compiled, and all of them add to jsLines (the main program
+    ' last), so after the compile a module's sourceLine would be read from the main program.
+    If sourceLine > 0 AndAlso sourceLine <= UBound(lines) Then
+        jsLines(lcount).srcLine = lines(sourceLine).line
+        jsLines(lcount).module = lines(sourceLine).module
+    End If
 End Sub
 
 Sub AddWarning (sourceLine As Integer, msgText As String)

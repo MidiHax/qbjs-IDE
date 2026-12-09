@@ -1,0 +1,8 @@
+Each program prints its lines, then stops with one error on the Messages tab:
+
+r1.bas  main / in emod.bas            ERROR  emod.bas:7   Illegal function call
+r2.bas  main / in inc.bm              ERROR  inc.bm:4     Overflow
+r3.bas  main / still main             ERROR  4            Type mismatch
+r4.bas  main / in outer.bas / in inner.bas
+                                      ERROR  inner.bas:4  Subscript out of range
+r5.bas  main / in fmod.bas            ERROR  fmod.bas:6   File not found: [no-such-file.txt]

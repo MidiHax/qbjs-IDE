@@ -35,7 +35,8 @@
  *   'stop'           it was stopped while paused in the debugger, or while compiling
  *   'compile-error'  the compiler reported an error (see onCompileMessage)
  *   'error'          it failed while running: result.error, result.line (BASIC line, 0 if
- *                    unknown), result.message, result.file (the label of the program)
+ *                    unknown), result.message, result.file (the module or $INCLUDE file the
+ *                    line is in, named as compile messages name it, or the program's label)
  */
 var QBRunner = new function() {
     'use strict';
@@ -65,11 +66,13 @@ var QBRunner = new function() {
         return s;
     }
 
-    // The BASIC line of a run-time error, from the JavaScript line in its stack (0 if unknown).
-    // An error thrown by an Import library's JavaScript (UT.AssertEquals, FS.ReadFile...) has
-    // _stackDepth: how many frames of the compiled program to skip, so the line is that of the
-    // statement that called the library, not a line inside it.
-    function errorLine(error) {
+    // Where a run-time error happened: { line, file }, from the JavaScript line in its stack.
+    // line is 0 if unknown; file is the module or $INCLUDE file the line is in, as compile
+    // messages name it, or "" for the main program. An error thrown by an Import library's
+    // JavaScript (UT.AssertEquals, FS.ReadFile...) has _stackDepth: how many frames of the
+    // compiled program to skip, so the line is that of the statement that called the library,
+    // not a line inside it.
+    function errorLocation(error) {
         let line = NaN;
         if (error && error.line) line = error.line - 1;                      // Safari
         const stack = (error && error.stack) || '';
@@ -78,9 +81,16 @@ var QBRunner = new function() {
         const depth = Math.max(0, Number(error && error._stackDepth) || 0);
         const m = frames[Math.min(depth, frames.length - 1)];
         if (m) line = Number(m[1]) - 2;                                       // AsyncFunction wraps the body in 2 lines
-        if (isNaN(line) || !_compiler) return 0;
-        try { return Number(_compiler.getSourceLine(line)) || 0; } catch (e) { return 0; }
+        if (isNaN(line) || !_compiler) return { line: 0, file: '' };
+        try {
+            return {
+                line: Number(_compiler.getSourceLine(line)) || 0,
+                file: (_compiler.getSourceFile && _compiler.getSourceFile(line)) || '',
+            };
+        } catch (e) { return { line: 0, file: '' }; }
     }
+    // The BASIC line of a run-time error (0 if unknown), in the file errorLocation gives
+    function errorLine(error) { return errorLocation(error).line; }
 
     function running() { return !!(_compiling || QB.running() || GX.sceneActive()); }
 
@@ -158,11 +168,12 @@ var QBRunner = new function() {
             // value, and its caller then fails), which is part of stopping, not an error.
             if (_stopCalled) return { reason: 'stop' };
             console.error(error);
+            const loc = errorLocation(error);
             return {
                 reason: 'error', error,
-                line: errorLine(error),
+                line: loc.line,
                 message: error && error.message ? error.message : String(error),
-                file: label,
+                file: loc.file || label, // a module or include file, or the program
             };
         } finally {
             _compiling = false;
@@ -185,4 +196,5 @@ var QBRunner = new function() {
     this.compiling = function() { return _compiling; };
     this.programFolder = programFolder;
     this.errorLine = errorLine;
+    this.errorLocation = errorLocation;
 };
