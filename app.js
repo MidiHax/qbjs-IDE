@@ -403,7 +403,10 @@ let currentTab = 'files';
 let debug = null; // the debugging session (see the debugger section)
 const tabs = [];    // the open files: { path (null: not saved yet), name (an unsaved one's name), doc, saved, tab }
 let active = null;  // the tab whose file is in the editor
-let mainTab = null; // the program Run starts
+// The startup program, the one Run starts: a file, by its path, which need not be open in a
+// tab; or a tab not saved yet. At most one of the two is set (see setMain).
+let mainPath = null;
+let mainUnsaved = null;
 function showTab(name) {
   currentTab = name;
   for (const b of document.querySelectorAll('.app-tab')) {
@@ -511,11 +514,12 @@ function restoreBreakpoints(doc, path) {
 // Opening a file that is open already brings its tab to the front. The tabs share one editor
 // but each keeps its own document (text, undo, cursor, breakpoints).
 //
-// One .bas tab is the main program, marked with a triangle: Run, Debug and Restart start it
+// One .bas file is the startup program, marked with a triangle: Run, Debug and Restart start it
 // whichever tab is in front, so a module or include file can be edited and the program run from
-// there. The first .bas file opened becomes the main program; Set as Main Program (File menu, a
-// tab's right-click menu, the editor's bar or the Files tab) picks another. The open tabs, with
-// their unsaved edits, are kept when the page is reloaded.
+// there. It need not be open in a tab (see mainPath). The first .bas file opened becomes the
+// startup program; Set as Startup Program (File menu, a tab's right-click menu, the editor's bar
+// or the Files tab) picks another. The open tabs, with their unsaved edits, are kept when the
+// page is reloaded.
 const tabName = (t) => (t.path ? baseName(t.path) : t.name);
 const tabFull = (t) => t.path || t.name;
 const tabDirty = (t) => t.doc.getValue() !== t.saved;
@@ -529,11 +533,20 @@ function findTab(path) {
 }
 
 function labelTab(t) {
-  const main = t === mainTab;
+  const main = isMain(t);
   t.tab.classList.toggle('app-tab-main', main);
   t.tab.querySelector('.app-tab-name').textContent = (main ? '▶ ' : '') + tabName(t) + (tabDirty(t) ? ' *' : '');
-  t.tab.title = (t.path || t.name + ' (not saved yet)') + (main ? ' - the main program, which Run starts' : '') + '. Right-click for more.';
+  t.tab.title = (t.path || t.name + ' (not saved yet)') + (main ? ' - the startup program, which Run starts' : '') + '. Right-click for more.';
 }
+
+// the startup program (see mainPath): is it this tab, or the file at this path?
+function isMain(t) { return !!t && (t === mainUnsaved || isMainPath(t.path)); }
+function isMainPath(p) { return !!p && !!mainPath && normPath(p).toLowerCase() === mainPath.toLowerCase(); }
+function hasMain() { return !!(mainPath || mainUnsaved); }
+// its tab, if it is open
+function mainTabNow() { return mainUnsaved || findTab(mainPath); }
+// its name: the file's path, or the unsaved tab's name
+function mainName() { return mainPath || (mainUnsaved ? tabFull(mainUnsaved) : ''); }
 
 function newTab(path, name, text, saved) {
   const t = { path, name, saved, doc: CodeMirror.Doc(text, modeFor(path || name)) };
@@ -564,7 +577,7 @@ function newTab(path, name, text, saved) {
 function tabActions(t) {
   const running = isRunning();
   return [
-    ['Set as Main Program', () => setMain(t), false, t === mainTab || !isProgram(t)],
+    ['Set as Startup Program', () => setMain(t), false, isMain(t) || !isProgram(t)],
     ['Save', () => saveTab(t), false, running],
     ['Save As…', () => saveTab(t, true), false, running],
     ['Download', () => downloadTab(t)],
@@ -602,17 +615,24 @@ function openFile(path, show = true) {
   if (!t) {
     const text = bytesToText(node.data);
     t = newTab(full, '', text, text);
-    if (!mainTab && isProgram(t)) setMain(t);
+    if (!hasMain() && isProgram(t)) setMain(t);
   }
   if (show) showFile(t);
   return t;
 }
 
-function setMain(t) {
-  const old = mainTab;
-  mainTab = t;
-  if (old && tabs.includes(old)) labelTab(old);
-  if (t) labelTab(t);
+// Sets the startup program: a tab (a saved one stands for its file), a file's path, or null
+// for none. A file stays the startup program when its tab is closed, or if it never had one.
+function setMain(target) {
+  mainPath = null;
+  mainUnsaved = null;
+  if (typeof target === 'string') {
+    const node = getNode(target);
+    mainPath = node && node.type === vfs.FILE ? vfs.fullPath(node) : normPath(target);
+  } else if (target) {
+    if (target.path) mainPath = target.path; else mainUnsaved = target;
+  }
+  for (const t of tabs) labelTab(t);
   updateTitle();
   saveTabs();
   if (currentTab === 'files') renderFiles();
@@ -626,7 +646,7 @@ async function closeTab(t, force = false) {
   tabs.splice(i, 1);
   t.tab.remove();
   if (t.path) saveBreakpoints(t.doc, t.path);
-  if (mainTab === t) mainTab = null;
+  if (mainUnsaved === t) mainUnsaved = null; // a saved file stays the startup program
   if (active === t) {
     active = null;
     const next = tabs[i] || tabs[i - 1];
@@ -674,11 +694,13 @@ async function saveTab(t, saveAs = false) {
         !(await confirmBox('Replace file?', `${path} already exists. Replace it?`, 'Replace', true))) return false;
   }
   const text = t.doc.getValue();
+  const wasMain = isMain(t);
   let node;
   try { node = writeTextFile(path, text); }
   catch (e) { await alertBox('Save failed', e.message); return false; }
   t.path = vfs.fullPath(node);
   t.saved = text;
+  if (wasMain) setMain(t); // the startup program is the file it was saved as
   if (t === active) syncMode();
   labelTab(t);
   updateTitle();
@@ -692,17 +714,17 @@ function downloadTab(t) {
   downloadBlob(new Blob([textToBytes(t.doc.getValue())], { type: 'text/plain' }), tabName(t));
 }
 
-// The bar above the editor names the file in it and the main program; the page title names the
+// The bar above the editor names the file in it and the startup program; the page title names the
 // file in front
 function updateTitle() {
   const t = active;
   const dirty = !!t && tabDirty(t);
   $('code-file').textContent = t ? tabFull(t) + (dirty ? ' *' : '') : '';
   $('code-file').title = t ? (t.path || t.name + ' (not saved yet)') + (dirty ? ' - has unsaved changes' : '') : '';
-  $('main-file').textContent = mainTab ? tabFull(mainTab) : 'none';
-  $('main-file').title = mainTab ? 'Run starts ' + tabFull(mainTab) : 'No main program: Run starts the .bas file in front';
-  $('btn-setmain').hidden = !isProgram(t) || t === mainTab;
-  $('btn-run').title = mainTab ? `Run ${tabName(mainTab)} (F5 or Ctrl+R)` : 'Run (F5 or Ctrl+R)';
+  $('main-file').textContent = hasMain() ? mainName() : 'none';
+  $('main-file').title = hasMain() ? 'Run starts ' + mainName() : 'No startup program: Run starts the .bas file in front';
+  $('btn-setmain').hidden = !isProgram(t) || isMain(t);
+  $('btn-run').title = hasMain() ? `Run ${baseName(mainName())} (F5 or Ctrl+R)` : 'Run (F5 or Ctrl+R)';
   document.title = (currentTab === 'edit' && t ? tabName(t) + (dirty ? ' *' : '') + ' - ' : '') + 'QBJS+ IDE';
 }
 $('btn-setmain').addEventListener('click', () => { if (active) setMain(active); });
@@ -710,7 +732,7 @@ $('btn-setmain').addEventListener('click', () => { if (active) setMain(active); 
 // The open tabs, kept for the next visit: a saved file's text only when it has unsaved edits
 const saveTabs = debounce(() => store.set('tabs', {
   list: tabs.map((t) => ({ path: t.path, name: t.name, text: t.path && !tabDirty(t) ? undefined : t.doc.getValue(), clean: !tabDirty(t) })),
-  active: tabs.indexOf(active), main: tabs.indexOf(mainTab),
+  active: tabs.indexOf(active), main: mainUnsaved ? tabs.indexOf(mainUnsaved) : -1, mainPath,
 }), 400);
 addEventListener('pagehide', () => saveTabs.flush());
 editor.on('changes', () => { if (active) labelTab(active); updateTitle(); saveTabs(); clearErrorMarks(); });
@@ -733,7 +755,16 @@ function restoreTabs() {
       }
       made.push(t);
     }
-    mainTab = made[st.main] || null;
+    // the startup program: a file by its path, or an unsaved tab by its place in the list (an
+    // older IDE kept the program's tab only, saved or not)
+    const mt = made[st.main] || null;
+    if (typeof st.mainPath === 'string' && st.mainPath) {
+      const node = getNode(st.mainPath);
+      if (node && node.type === vfs.FILE) mainPath = vfs.fullPath(node);
+    } else if (mt) {
+      if (mt.path) mainPath = mt.path; else mainUnsaved = mt;
+    }
+    if (!mainPath && mt && !mt.path) mainUnsaved = mt;
     const a = made[st.active] || made.find(Boolean);
     for (const t of made) if (t) labelTab(t);
     if (a) selectTab(a);
@@ -760,18 +791,18 @@ attachMenu($('btn-file'), () => [
   ['Save', () => $('btn-save').click(), false, $('btn-save').disabled || !active, 'Ctrl+S'],
   ['Save As…', () => $('btn-saveas').click(), false, $('btn-saveas').disabled || !active, 'Ctrl+Shift+S'],
   ['Download', () => $('btn-download').click(), false, !active],
-  ['Set as Main Program', () => setMain(active), false, !isProgram(active) || active === mainTab],
+  ['Set as Startup Program', () => setMain(active), false, !isProgram(active) || isMain(active)],
   ['Open from Computer…', () => $('btn-open').click(), false, $('btn-open').disabled],
 ]);
 $('btn-save').addEventListener('click', () => { if (active) saveTab(active); });
 $('btn-saveas').addEventListener('click', () => { if (active) saveTab(active, true); });
 $('btn-download').addEventListener('click', () => { if (active) downloadTab(active); });
-// New starts a program in a tab of its own. It becomes the main program only if there is none:
-// a program set as the main one stays (Set as Main Program changes it).
+// New starts a program in a tab of its own. It becomes the startup program only if there is
+// none: a startup program that was set stays (Set as Startup Program changes it).
 $('btn-new').addEventListener('click', () => {
   if (isRunning()) return;
   const t = newTab(null, untitledName(), '', '');
-  if (!mainTab) setMain(t);
+  if (!hasMain()) setMain(t);
   showFile(t);
 });
 $('btn-open').addEventListener('click', () => {
@@ -780,13 +811,13 @@ $('btn-open').addEventListener('click', () => {
   $('open-input').click();
 });
 // a file from the computer opens in a new tab, unsaved (Save puts it in the file system); a .bas
-// file becomes the main program if there is none
+// file becomes the startup program if there is none
 $('open-input').addEventListener('change', async (e) => {
   const f = e.target.files[0];
   if (!f) return;
   const text = bytesToText(await f.arrayBuffer());
   const t = newTab(null, f.name, text, text);
-  if (!mainTab && isProgram(t)) setMain(t);
+  if (!hasMain() && isProgram(t)) setMain(t);
   showFile(t);
 });
 
@@ -813,11 +844,11 @@ function includeNames(text) {
   return names;
 }
 
-// The TYPEs of the main program and of the files it includes (and they include), then of the
+// The TYPEs of the startup program and of the files it includes (and they include), then of the
 // file in the editor (a module) and its includes. Open tabs are read first, so unsaved edits count.
 function programTypes() {
   const types = new Map(), consts = new Map(), seen = new Set();
-  const folder = vfs.fullPath(programFolder(mainTab && mainTab.path));
+  const folder = vfs.fullPath(programFolder(mainPath));
   const scan = (text, label) => {
     R.parseTypes(text, types, consts, label);
     for (const name of includeNames(text)) {
@@ -831,7 +862,13 @@ function programTypes() {
       scan(tab ? tab.doc.getValue() : bytesToText(node.data), baseName(path));
     }
   };
-  for (const t of new Set([mainTab, active])) {
+  // the startup program, if it is not open in a tab
+  const mainNode = mainPath && !mainTabNow() ? getNode(mainPath) : null;
+  if (mainNode && mainNode.type === vfs.FILE) {
+    seen.add(mainPath);
+    scan(bytesToText(mainNode.data), baseName(mainPath));
+  }
+  for (const t of new Set([mainTabNow(), active])) {
     if (!t || (t.path && seen.has(t.path))) continue;
     if (t.path) seen.add(t.path);
     scan(t.doc.getValue(), tabName(t));
@@ -1192,8 +1229,8 @@ function addMessage(kind, line, text, module) {
 }
 
 // A name in the program ($INCLUDE, IMPORT, a message's file) as a path: a relative name is
-// looked up from a program's folder (the main program's by default), as the compiler does.
-function resolveName(name, from = mainTab && mainTab.path) {
+// looked up from a program's folder (the startup program's by default), as the compiler does.
+function resolveName(name, from = mainPath) {
   const rel = name.replaceAll('\\', '/');
   if (rel.startsWith('/')) return normPath(rel);
   return joinPath(vfs.fullPath(programFolder(from)), rel);
@@ -1495,7 +1532,7 @@ function markOutlineCursor() {
 let outlineHideTimer = null;
 
 // Double-click on an $INCLUDE or IMPORT in the outline: open the file in a tab. A relative
-// name is looked up from the main program's folder, as the compiler does (names ignore case).
+// name is looked up from the startup program's folder, as the compiler does (names ignore case).
 async function openNamed(name, from) {
   const want = resolveName(name, from);
   const node = getNode(want);
@@ -1550,7 +1587,7 @@ function setRunLabel(state, name) {
   $('run-file').hidden = !name;
 }
 
-// Run starts the main program. Restart runs the last program again as it was run (Run, Debug
+// Run starts the startup program. Restart runs the last program again as it was run (Run, Debug
 // or Step); its text is read again (from its tab, or the file for a program run from the Files
 // tab), so a change made since it stopped is included.
 let lastRun = null;  // { tab, source, path, mode } as it was started
@@ -1558,17 +1595,21 @@ let runDone = null;  // settles when the current run has finished
 let runTab = null;   // the tab of the program running or run last (null: run from the Files tab)
 let runPath = null;  // its file (null: not saved)
 
-// The program Run starts: the main program; with none, the .bas file in the editor becomes it
+// Run starts the startup program; with none, the .bas file in the editor becomes it
 function runTarget() {
-  if (!mainTab && isProgram(active)) setMain(active);
-  return mainTab;
+  if (!hasMain() && isProgram(active)) setMain(active);
+  return hasMain();
 }
-// mode: "run", "debug" (stop at breakpoints) or "step" (debug, stopping at the first line)
+// mode: "run", "debug" (stop at breakpoints) or "step" (debug, stopping at the first line).
+// The startup program as it is in its tab if it is open (unsaved edits count), as saved if not.
 function runProgram(mode = 'run') {
   if (isRunning() || ut.run) return;
-  const t = runTarget();
-  if (!t) { flashStatus('Open a .bas program to run it'); showTab('files'); return; }
-  return startRun({ tab: t, source: t.doc.getValue(), path: t.path, mode });
+  if (!runTarget()) { flashStatus('Open a .bas program to run it'); showTab('files'); return; }
+  const t = mainTabNow();
+  if (t) return startRun({ tab: t, source: t.doc.getValue(), path: t.path, mode });
+  const source = readTextFile(mainPath);
+  if (source === null) { flashStatus(`The startup program ${mainPath} is not in the file system`); showTab('files'); return; }
+  return startRun({ tab: null, source, path: mainPath, mode });
 }
 // Run on the Files tab: the file as it is in its tab if it is open, as saved otherwise
 function runFile(path) {
@@ -2642,13 +2683,13 @@ function renderFiles() {
     const canOpen = isBasic(p) || !looksBinary(f.data);
     if (ext === 'bas') actions.push(['Run', () => runFromFiles(p)]);
     if (canOpen) actions.push(['Open', () => openFile(p)]);
-    if (ext === 'bas') actions.push(['Set as Main Program', () => { const m = openFile(p, false); if (m) setMain(m); }, false, !!t && t === mainTab]);
+    if (ext === 'bas') actions.push(['Set as Startup Program', () => setMain(p), false, isMainPath(p)]);
     if (!['bas', 'bi', 'bm'].includes(ext)) actions.push(['Record Editor', () => openRecordEditor(p)]);
     actions.push(['Download', () => downloadBlob(new Blob([f.data]), f.name)]);
     actions.push(['Rename', () => renameNode(f)]);
     actions.push(['Delete', () => deleteNode(f), true]);
-    // a file open in a tab is highlighted, the main program marked; a click on the name opens it
-    const kind = 'file' + (t ? ' open' : '') + (t && t === mainTab ? ' main' : '');
+    // a file open in a tab is highlighted, the startup program marked; a click on the name opens it
+    const kind = 'file' + (t ? ' open' : '') + (isMainPath(p) ? ' main' : '');
     rows.appendChild(fileRow(f.name, kind, fmtSize(f.data.byteLength), actions, canOpen ? () => openFile(p) : null));
   }
   $('fs-empty').hidden = dirs.length + files.length > 0;
@@ -2662,7 +2703,7 @@ function fileRow(name, kind, size, actions, onNameClick) {
   span.textContent = name;
   if (kind.startsWith('file') && onNameClick) {
     span.classList.add('link');
-    span.title = kind.includes('main') ? 'The main program (Run starts it). Click to show it.' : kind.includes('open') ? 'Open in a tab. Click to show it.' : 'Click to open it in a tab';
+    span.title = kind.includes('main') ? 'The startup program (Run starts it). Click to ' + (kind.includes('open') ? 'show' : 'open') + ' it.' : kind.includes('open') ? 'Open in a tab. Click to show it.' : 'Click to open it in a tab';
   }
   if (onNameClick) span.addEventListener('click', onNameClick);
   tdName.appendChild(span);
@@ -2782,6 +2823,7 @@ async function renameNode(node) {
   if (!name || name === node.name) return;
   vfs.renameNode(node, name);
   const newPath = vfs.fullPath(node);
+  mainPath = remapPath(oldPath, newPath, mainPath);
   for (const t of tabs) { t.path = remapPath(oldPath, newPath, t.path); labelTab(t); }
   syncMode(); // a file renamed to another kind (.txt to .bas, say)
   runPath = remapPath(oldPath, newPath, runPath);
@@ -2805,11 +2847,15 @@ function forgetPath(p) {
   for (const t of [...tabs]) {
     if (!under(t.path, p)) continue;
     if (!tabDirty(t)) { closeTab(t, true); continue; }
+    if (isMainPath(t.path)) mainUnsaved = t; // the startup program, now not saved
     t.name = baseName(t.path);
     t.path = null;
     t.saved = '';
     labelTab(t);
   }
+  if (under(mainPath, p)) mainPath = null;
+  if (mainUnsaved) mainPath = null;
+  for (const t of tabs) labelTab(t);
   updateTitle(); saveTabs();
   if (rec && under(rec.path, p)) closeRecordEditor(true);
 }
@@ -2848,7 +2894,7 @@ $('fs-newfile').addEventListener('click', async () => {
   vfs.createFile(name, dir);
   const p = joinPath(fsCwd, name);
   renderFiles();
-  openFile(p); // in a tab of its own (a new .bas file becomes the main program if there is none)
+  openFile(p); // in a tab of its own (a new .bas file becomes the startup program if there is none)
 });
 
 async function addFiles(fileList, destPath) {
