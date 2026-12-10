@@ -4494,6 +4494,9 @@ Function ConvertExpression$ (ex As String, lineNumber As Integer)
                     ' qbjs+: UBOUND(a) and LBOUND(a) name an array without (), as in QBasic
                     If qbNames AndAlso (UCase$(String.Trim(word)) = "UBOUND" Or UCase$(String.Trim(word)) = "LBOUND") Then ex2 = ArrayArgument(ex2)
                     js = js + fneg + "(" + CallMethod(m) + "(" + ConvertMethodParams(ex2, lineNumber) + "))"
+                ElseIf Not memberRef AndAlso (UCase$(String.Trim(word)) = "_IIF" Or UCase$(String.Trim(word)) = "IIF") Then
+                    ' qbjs+: _IIF(condition, ifTrue, ifFalse), as in QB64-PE: only the value chosen is worked out
+                    js = js + fneg + ConvertIIf(String.Trim(word), ex2, lineNumber)
                 Else
                     varname = String.Trim(word)
                     If varname <> "" Then
@@ -4515,13 +4518,27 @@ Function ConvertExpression$ (ex As String, lineNumber As Integer)
                             AddError lineNumber, "No FUNCTION or array '" + varname + "'. " + MissingImportHint(varname)
                             js = js + fneg + "(" + ConvertExpression(ex2, lineNumber) + ")"
                         Else
-                            ' qbjs+: another name with a period may be a module that no file imports
-                            If MissingImportHint(varname) <> "" Then AddWarning lineNumber, "'" + varname + "' is not declared, so it is a new array (subscripts 0 to 10). " + MissingImportHint(varname)
                             ' determine how many dimensions are referenced in ex2
                             ReDim params(0) As String
                             Dim As String arraySize
                             Dim As Integer argc, ai
                             argc = ListSplit(ex2, params())
+                            ' qbjs+: a name never declared becomes an array, as in QBasic, but it is more
+                            ' often a FUNCTION that doesn't exist (a misspelling, or one QBJS doesn't
+                            ' have), so it is a warning; with a string subscript it can't be an array
+                            Dim As Integer strSub
+                            strSub = False
+                            For ai = 1 To argc
+                                If Left$(String.Trim(params(ai)), 1) = Chr$(34) Then strSub = True
+                            Next ai
+                            If strSub Then
+                                AddError lineNumber, "There is no FUNCTION '" + varname + "', and it can't be an array: a subscript is a string."
+                            ElseIf MissingImportHint(varname) <> "" Then
+                                ' another name with a period may be a module that no file imports
+                                AddWarning lineNumber, "'" + varname + "' is not declared, so it is a new array (subscripts 0 to 10). " + MissingImportHint(varname)
+                            Else
+                                AddWarning lineNumber, "'" + varname + "' is not declared, so it is a new array (subscripts 0 to 10). If it is meant to be a FUNCTION, there is none by that name."
+                            End If
                             ' construct the array size string
                             arraySize = "10"
                             For ai = 2 To argc: arraySize = arraySize + ", 10": Next ai
@@ -6069,6 +6086,21 @@ Function SLSplit2 (sourceString As String, results() As String)
     SLSplit2 = UBound(results)
 End Function
 
+
+' qbjs+: _IIF(condition, ifTrue, ifFalse) (QB64-PE 4.0; IIF without the prefix) as a JavaScript
+' conditional. The condition is true when it is not zero, and only the value chosen is worked out,
+' so IIF(n <> 0, 10 / n, 0) is safe and the other value's FUNCTIONs are not called.
+Function ConvertIIf$ (fname As String, args As String, lineNumber As Integer)
+    ReDim iifArgs(0) As String
+    Dim As Integer iifCount
+    iifCount = ListSplit(args, iifArgs())
+    If iifCount <> 3 Or String.Trim(iifArgs(1)) = "" Or String.Trim(iifArgs(2)) = "" Or String.Trim(iifArgs(3)) = "" Then
+        AddError lineNumber, UCase$(fname) + " needs 3 values: " + UCase$(fname) + "(condition, ifTrue, ifFalse)"
+        ConvertIIf = "(0)"
+        Exit Function
+    End If
+    ConvertIIf = "((" + ConvertExpression(iifArgs(1), lineNumber) + ") ? (" + ConvertExpression(iifArgs(2), lineNumber) + ") : (" + ConvertExpression(iifArgs(3), lineNumber) + "))"
+End Function
 
 Function ListSplit (sourceString As String, results() As String)
     Dim cstr As String

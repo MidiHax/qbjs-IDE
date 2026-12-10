@@ -15,6 +15,7 @@ End Sub
 
 Function Concat (a As Object)
     Dim As Integer i, j, isArray
+    Dim a2 As Object ' qbjs+: declared
     For j = 1 To arguments.length - 1
         a2 = arguments[j]
         If IsJSArray(a2) Then
@@ -24,7 +25,10 @@ $End If
         ElseIf a2._dimensions Then
             Dim i As Integer
             For i = 1 To UBound(a2)
-                Push a, a2(i)
+                ' qbjs+: element i of the array passed in (a2(i) in BASIC would be another array)
+$If Javascript Then
+                a.push(QB.arrayValue(a2, [i]).value);
+$End If
             Next i
         Else 
             Push a, a2
@@ -36,6 +40,7 @@ End Function
 Function Create 
     Dim i As Integer
     Dim a As Object: a = []
+    Dim a2 As Object ' qbjs+
     For i = 0 To arguments.length-1
         a2 = arguments[i];
         a = Concat(a, a2)

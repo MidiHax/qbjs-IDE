@@ -1,0 +1,21 @@
+iif1.bas
+1 yes
+2 no
+3 11
+4 20
+5 ABD
+6 small
+(Side 1 called)7 100
+8-1
+done
+
+iif2.bas: the compile stops with this error, on the Messages tab:
+iif2.bas:4  IIF needs 3 values: IIF(condition, ifTrue, ifFalse)
+
+iif3.bas: the compile stops with this error:
+iif3.bas:3  There is no FUNCTION 'Shout', and it can't be an array: a subscript is a string.
+
+iif4.bas: runs and prints
+ 0  16  7
+with this warning on the Messages tab:
+iif4.bas:5  'Square' is not declared, so it is a new array (subscripts 0 to 10). If it is meant to be a FUNCTION, there is none by that name.
